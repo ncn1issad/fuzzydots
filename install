@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Install a Fuzzydots theme and selected private config files."""
+
+import argparse
+from contextlib import ExitStack
+from dataclasses import dataclass, field
+import fcntl
+import json
+import os
+from pathlib import Path
+import sys
+from tempfile import NamedTemporaryFile
+from uuid import uuid4
+
+
+ROOT = Path(__file__).resolve().parent
+
+
+def raise_walk_error(error):
+    raise error
+
+
+def files_under(directory):
+    files = {}
+    if not directory.exists():
+        return files
+    for parent, directories, filenames in os.walk(directory, onerror=raise_walk_error):
+        directories[:] = sorted(name for name in directories if not name.startswith("."))
+        for name in sorted(filenames):
+            path = Path(parent) / name
+            if not name.startswith(".") and path.is_file():
+                files[path.relative_to(directory)] = path
+    return files
+
+
+def choose_theme(themes):
+    print("Themes")
+    for number, name in enumerate(themes, 1):
+        print(f"  {number}. {name}")
+    while True:
+        answer = input("Choose a theme [1]: ").strip() or "1"
+        if answer in themes:
+            return answer
+        if answer.isdecimal() and 1 <= int(answer) <= len(themes):
+            return themes[int(answer) - 1]
+        print("Enter a theme name or number.")
+
+
+def choose_overrides(overrides):
+    print("Private overrides")
+    for number, path in enumerate(overrides, 1):
+        print(f"  {number}. {path}")
+    while True:
+        answer = input("Choose override numbers separated by spaces, 'all', or Enter for none: ")
+        if answer.strip().lower() == "all":
+            return overrides
+        numbers = answer.split()
+        if all(number.isdecimal() and 1 <= int(number) <= len(overrides) for number in numbers):
+            return [overrides[int(number) - 1] for number in numbers]
+        print("Enter numbers from the list or press Enter for none.")
+
+
+def link_target(path):
+    if not path.is_symlink():
+        return None
+    return Path(os.path.abspath(path.parent / path.readlink()))
+
+
+@dataclass
+class Plan:
+    directories: list[Path] = field(default_factory=list)
+    backups: list[Path] = field(default_factory=list)
+    removals: dict[Path, Path] = field(default_factory=dict)
+    links: dict[Path, Path] = field(default_factory=dict)
+
+    def show(self):
+        for path in self.backups:
+            print(f"  Back up {path}")
+        for path in sorted(self.removals.keys() - self.links.keys()):
+            print(f"  Remove link {path}")
+        for path, source in self.links.items():
+            print(f"  Link {path} -> {source}")
+        if not (self.backups or self.removals or self.links):
+            print("  No file changes needed.")
+
+
+def plan_install(wanted, previous, disabled_overrides, roots):
+    plan = Plan()
+    new_directories = set()
+
+    for path, source in sorted(wanted.items()):
+        if path in roots:
+            raise ValueError(f"Cannot replace an install directory: {path}")
+        parents = []
+        for parent in path.parents:
+            if parent in roots:
+                break
+            parents.append(parent)
+        if any(parent in wanted for parent in parents):
+            raise ValueError(f"Install paths overlap at {path}")
+
+        for parent in reversed(parents):
+            if parent in new_directories:
+                continue
+            if parent.parent not in new_directories:
+                if not parent.is_symlink() and parent.is_dir():
+                    continue
+                if parent.is_symlink() or parent.exists():
+                    plan.backups.append(parent)
+            new_directories.add(parent)
+            plan.directories.append(parent)
+
+        if path.parent not in new_directories:
+            current = link_target(path)
+            if current == source:
+                continue
+            if current is not None and current == previous.get(path):
+                plan.removals[path] = path.readlink()
+            elif current is not None or path.exists():
+                plan.backups.append(path)
+        plan.links[path] = source
+
+    unused = (previous.keys() | disabled_overrides) - wanted.keys() - new_directories
+    for path in sorted(unused):
+        if not any(path.is_relative_to(root) and path != root for root in roots):
+            continue
+        for parent in path.parents:
+            if parent in roots:
+                current = link_target(path)
+                if current is not None and current == previous.get(path):
+                    plan.removals[path] = path.readlink()
+                elif path in disabled_overrides and (current is not None or path.is_file()):
+                    plan.backups.append(path)
+                break
+            if parent in wanted or parent in new_directories or not parent.is_dir() or parent.is_symlink():
+                break
+    return plan
+
+
+def write_state(state_file, wanted):
+    with NamedTemporaryFile(mode="w", dir=state_file.parent, delete=False) as output:
+        draft = Path(output.name)
+        try:
+            json.dump({str(path): str(source) for path, source in wanted.items()}, output, indent=2)
+            output.write("\n")
+            output.close()
+            draft.replace(state_file)
+        finally:
+            draft.unlink(missing_ok=True)
+
+
+def apply_install(plan, wanted, state_file, roots):
+    for root in roots:
+        if any(path.is_relative_to(root) for path in plan.links):
+            root.mkdir(parents=True, exist_ok=True)
+
+    with ExitStack() as undo:
+        for path in plan.backups:
+            backup = path.with_name(f"{path.name}.fuzzydots-backup-{uuid4().hex}")
+            path.rename(backup)
+            undo.callback(backup.rename, path)
+            print(f"  Saved {path} as {backup}")
+        for path in plan.directories:
+            path.mkdir()
+            undo.callback(path.rmdir)
+        for path, old_target in plan.removals.items():
+            path.unlink()
+            undo.callback(path.symlink_to, old_target)
+        for path, source in plan.links.items():
+            path.symlink_to(source)
+            undo.callback(path.unlink)
+        write_state(state_file, wanted)
+        undo.pop_all()
+
+
+def read_state(state_file):
+    if not state_file.exists():
+        return {}
+    data = json.loads(state_file.read_text())
+    if not isinstance(data, dict) or any(not isinstance(source, str) for source in data.values()):
+        raise ValueError(f"Invalid link state in {state_file}")
+    return {Path(path): Path(source) for path, source in data.items() if path == os.path.abspath(path)}
+
+
+def main():
+    themes = sorted(path.name for path in (ROOT / "themes").iterdir() if (path / "config").is_dir())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--theme", choices=themes, help="theme to install without the selection menu")
+    parser.add_argument("--override", action="append", metavar="PATH", help="file under local/ to apply, repeatable")
+    parser.add_argument("--dry-run", action="store_true", help="print the plan without changing any files")
+    parser.add_argument("--yes", action="store_true", help="apply the plan without confirmation, requires --theme")
+    args = parser.parse_args()
+    if not themes:
+        parser.error("no themes found")
+    if args.yes and not args.theme:
+        parser.error("--yes requires --theme")
+
+    theme = args.theme or choose_theme(themes)
+    overrides = files_under(ROOT / "local")
+    if args.override is not None:
+        selected = [Path(path) for path in args.override]
+        for path in selected:
+            if path not in overrides:
+                parser.error(f"no private override at local/{path}")
+    elif not args.theme and overrides:
+        selected = choose_overrides(sorted(overrides))
+    else:
+        selected = []
+
+    home = Path.home()
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config").resolve()
+    bin_dir = (home / ".local/bin").resolve()
+    state = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "fuzzydots"
+    roots = {config, bin_dir}
+    theme_root = ROOT / "themes" / theme
+    configs = files_under(theme_root / "config")
+    configs.update({path: overrides[path] for path in selected})
+    wanted = {config / path: source for path, source in configs.items()}
+    for path, source in files_under(theme_root / "bin").items():
+        target = bin_dir / path
+        if target in wanted:
+            raise ValueError(f"Config and script destinations overlap at {target}")
+        wanted[target] = source
+    disabled = {config / path for path in overrides.keys() - configs.keys()}
+    state_file = state / "links.json"
+    previous = read_state(state_file)
+    plan = plan_install(wanted, previous, disabled, roots)
+    print(f"Install {theme}")
+    plan.show()
+    if args.dry_run:
+        return
+    if not args.yes and input("Apply these changes? [y/N]: ").strip().lower() not in {"y", "yes"}:
+        print("Install cancelled.")
+        return
+
+    state.mkdir(parents=True, exist_ok=True)
+    with (state / "install.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current = read_state(state_file)
+        if previous != current or plan != plan_install(wanted, current, disabled, roots):
+            raise ValueError("The install plan changed. Run the installer again to review it.")
+        retained = {
+            path: source for path, source in current.items()
+            if not any(path.is_relative_to(root) for root in roots)
+        }
+        apply_install(plan, retained | wanted, state_file, roots)
+    print(f"Installed {theme}.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        sys.exit(f"Install failed: {error}")
+    except (EOFError, KeyboardInterrupt):
+        sys.exit("\nInstall cancelled.")
