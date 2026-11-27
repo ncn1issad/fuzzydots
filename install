@@ -251,7 +251,7 @@ def choose_option(heading, options, default, label):
         suffix = " (default)" if name == default else ""
         print(f"  {number}. {name}{suffix}")
     while True:
-        answer = input(f"Choose a {label} [{default}]: ").strip()
+        answer = input(f"Choose {label} [{default}]: ").strip()
         if not answer:
             return default
         if answer in options:
@@ -260,7 +260,7 @@ def choose_option(heading, options, default, label):
             return lower_map[answer.lower()]
         if answer.isdecimal() and 1 <= int(answer) <= len(options):
             return options[int(answer) - 1]
-        print(f"Enter a {label} name or number.")
+        print("Enter a name or number from the list.")
 
 
 def choose_overrides(overrides):
