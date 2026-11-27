@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+
+unit=waybar-idle-inhibitor.service
+
+case "$1" in
+    status)
+        if systemctl --user is-active --quiet "$unit"; then
+            printf '%s\n' '{"alt":"activated","class":"activated","tooltip":"Idle inhibitor on · auto-lock and lid-close suspend paused"}'
+        else
+            printf '%s\n' '{"alt":"deactivated","class":"deactivated","tooltip":"Idle inhibitor off · normal idle and lid-close behavior"}'
+        fi
+        ;;
+    toggle)
+        exec 9>"${XDG_RUNTIME_DIR:?}/waybar-idle-inhibitor.lock"
+        flock -x 9 || exit 1
+
+        if systemctl --user is-active --quiet "$unit"; then
+            systemctl --user stop "$unit" || exit 1
+        else
+            systemd-run --user --quiet --collect --unit="$unit" \
+                --property=PartOf=graphical-session.target \
+                --property=Type=notify --property=NotifyAccess=all \
+                --expand-environment=no "$0" hold || exit 1
+        fi
+        systemctl --user kill --kill-whom=main --signal=RTMIN+8 waybar.service
+        ;;
+    hold)
+        # systemd-inhibit clears NOTIFY_SOCKET before launching its command.
+        exec systemd-inhibit --what=idle:handle-lid-switch --mode=block \
+            --who=Waybar --why="Keep awake while the idle inhibitor is on" \
+            sh -c 'NOTIFY_SOCKET="$1" systemd-notify --ready && exec sleep infinity' \
+            sh "${NOTIFY_SOCKET:?}"
+        ;;
+    *)
+        exit 2
+        ;;
+esac

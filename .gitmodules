@@ -1,0 +1,3 @@
+[submodule "fuzzyland"]
+	path = fuzzyland
+	url = https://github.com/ncn1issad/fuzzyland.git

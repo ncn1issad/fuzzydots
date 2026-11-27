@@ -1,0 +1,12 @@
+# Local backups & runtime/cache artifacts
+backup-before-*/
+*.before-*
+*.bak
+*.log
+__pycache__/
+*.pyc
+.DS_Store
+
+# Machine-specific local overrides
+config/hypr/local.lua
+config/hypr/local/
