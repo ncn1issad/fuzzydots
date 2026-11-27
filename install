@@ -5,15 +5,48 @@ import argparse
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 import fcntl
+import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
+import stat
 import sys
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
 
 ROOT = Path(__file__).resolve().parent
+
+TEMPLATE_SUFFIX = ".template"
+SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+TOKEN_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+RESERVED_TOKENS = frozenset({"flavor", "accent", "accent_hex", "accent_rgb"})
+LEGACY_ALIAS_THEME = "mocha"
+LEGACY_ALIAS_TARGET = "catppuccin"
+
+
+@dataclass(frozen=True)
+class Palette:
+    default_base: str
+    default_accent: str
+    accents: tuple[str, ...]
+    bases: dict[str, dict[str, str]]
+    upstream: dict[Path, str]
+
+
+@dataclass(frozen=True)
+class GeneratedFile:
+    content: bytes
+    mode: int
+
+
+@dataclass(frozen=True)
+class InstallSpec:
+    wanted: dict[Path, Path]
+    generated: dict[Path, GeneratedFile]
+    disabled: set[Path]
 
 
 def raise_walk_error(error):
@@ -33,6 +66,171 @@ def files_under(directory):
     return files
 
 
+def validate_relative_path(raw_path, *, label):
+    if not isinstance(raw_path, str) or not raw_path:
+        raise ValueError(f"Invalid {label}: expected a non-empty relative path")
+    if "\x00" in raw_path or "\\" in raw_path:
+        raise ValueError(f"Invalid {label}: {raw_path!r}")
+    if raw_path.startswith("/") or raw_path.startswith("~") or raw_path.endswith("/"):
+        raise ValueError(f"Invalid {label}: must be a relative file path: {raw_path!r}")
+    segments = raw_path.split("/")
+    if any(segment in {"", ".", ".."} for segment in segments):
+        raise ValueError(f"Invalid {label}: path traversal or empty segment in {raw_path!r}")
+    posix = PurePosixPath(*segments)
+    if posix.is_absolute():
+        raise ValueError(f"Invalid {label}: must be a relative path: {raw_path!r}")
+    return Path(*segments)
+
+
+def hex_to_rgb_string(color):
+    return f"{int(color[1:3], 16)}, {int(color[3:5], 16)}, {int(color[5:7], 16)}"
+
+
+def render_tokens(text, tokens, source_label):
+    out = []
+    pos = 0
+    while True:
+        start = text.find("@{", pos)
+        if start == -1:
+            out.append(text[pos:])
+            break
+        out.append(text[pos:start])
+        end = text.find("}", start + 2)
+        if end == -1:
+            raise ValueError(f"Unclosed token '@{{' in {source_label}")
+        name = text[start + 2 : end]
+        if not name or not TOKEN_NAME_RE.fullmatch(name):
+            raise ValueError(f"Invalid token '@{{{name}}}' in {source_label}")
+        if name not in tokens:
+            raise ValueError(f"Unknown token '@{{{name}}}' in {source_label}")
+        out.append(tokens[name])
+        pos = end + 1
+    return "".join(out)
+
+
+def load_palette(palette_path):
+    if not palette_path.is_file():
+        raise ValueError(f"Invalid palette metadata at {palette_path}")
+    try:
+        raw = json.loads(palette_path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"Invalid palette JSON in {palette_path}: {error}") from error
+    if not isinstance(raw, dict):
+        raise ValueError(f"Invalid palette metadata in {palette_path}: expected a JSON object")
+
+    raw_bases = raw.get("bases")
+    if not isinstance(raw_bases, dict) or not raw_bases:
+        raise ValueError(f"Invalid palette metadata in {palette_path}: 'bases' must be a non-empty object")
+
+    bases = {}
+    for flavor, raw_colors in raw_bases.items():
+        if not isinstance(flavor, str) or flavor in {".", ".."} or not SLUG_RE.fullmatch(flavor):
+            raise ValueError(f"Invalid base flavor slug {flavor!r} in {palette_path}")
+        if not isinstance(raw_colors, dict) or not raw_colors:
+            raise ValueError(f"Invalid colors for base {flavor!r} in {palette_path}")
+        colors = {}
+        produced_tokens = set(RESERVED_TOKENS)
+        for key, value in raw_colors.items():
+            if not isinstance(key, str) or not TOKEN_NAME_RE.fullmatch(key):
+                raise ValueError(f"Invalid palette color key {key!r} in base {flavor!r} ({palette_path})")
+            if key in RESERVED_TOKENS:
+                raise ValueError(f"Palette color key {key!r} collides with reserved token in {palette_path}")
+            if not isinstance(value, str) or not HEX_COLOR_RE.fullmatch(value):
+                raise ValueError(
+                    f"Invalid hex color {value!r} for {flavor}.{key} in {palette_path} (expected #RRGGBB)"
+                )
+            for token_name in (key, f"{key}_hex", f"{key}_rgb"):
+                if token_name in produced_tokens:
+                    raise ValueError(
+                        f"Palette token collision on {token_name!r} in base {flavor!r} ({palette_path})"
+                    )
+                produced_tokens.add(token_name)
+            colors[key] = value
+        bases[flavor] = colors
+
+    raw_accents = raw.get("accents")
+    if not isinstance(raw_accents, list) or not raw_accents:
+        raise ValueError(f"Invalid palette metadata in {palette_path}: 'accents' must be a non-empty array")
+    accents = []
+    seen_accents = set()
+    for accent in raw_accents:
+        if not isinstance(accent, str) or not accent:
+            raise ValueError(f"Invalid accent name {accent!r} in {palette_path}")
+        if accent in seen_accents:
+            raise ValueError(f"Duplicate accent {accent!r} in {palette_path}")
+        for flavor, colors in bases.items():
+            if accent not in colors:
+                raise ValueError(f"Accent {accent!r} missing from base {flavor!r} in {palette_path}")
+        seen_accents.add(accent)
+        accents.append(accent)
+
+    default_base = raw.get("default_base")
+    if not isinstance(default_base, str) or default_base not in bases:
+        raise ValueError(f"Invalid default_base {default_base!r} in {palette_path}")
+
+    default_accent = raw.get("default_accent")
+    if not isinstance(default_accent, str) or default_accent not in seen_accents:
+        raise ValueError(f"Invalid default_accent {default_accent!r} in {palette_path}")
+
+    raw_upstream = raw.get("upstream", {})
+    if not isinstance(raw_upstream, dict):
+        raise ValueError(f"Invalid palette metadata in {palette_path}: 'upstream' must be an object")
+    upstream = {}
+    for raw_dest, raw_source in raw_upstream.items():
+        dest = validate_relative_path(raw_dest, label=f"upstream destination in {palette_path}")
+        if dest in upstream:
+            raise ValueError(f"Duplicate upstream destination {dest} in {palette_path}")
+        if not isinstance(raw_source, str) or not raw_source:
+            raise ValueError(f"Invalid upstream source for {raw_dest!r} in {palette_path}")
+        # Validate token syntax against every declared base flavor up front.
+        for flavor in bases:
+            rendered_source = render_tokens(
+                raw_source, {"flavor": flavor}, f"upstream[{raw_dest!r}] in {palette_path}"
+            )
+            validate_relative_path(rendered_source, label=f"upstream source for {raw_dest!r} in {palette_path}")
+        upstream[dest] = raw_source
+
+    return Palette(
+        default_base=default_base,
+        default_accent=default_accent,
+        accents=tuple(accents),
+        bases=bases,
+        upstream=upstream,
+    )
+
+
+def build_tokens(palette, base, accent):
+    colors = palette.bases[base]
+    accent_color = colors[accent]
+    tokens = {
+        "flavor": base,
+        "accent": accent_color,
+        "accent_hex": accent_color[1:],
+        "accent_rgb": hex_to_rgb_string(accent_color),
+    }
+    for key, color in colors.items():
+        tokens[key] = color
+        tokens[f"{key}_hex"] = color[1:]
+        tokens[f"{key}_rgb"] = hex_to_rgb_string(color)
+    return tokens
+
+
+def discover_themes(root):
+    themes_dir = root / "themes"
+    if not themes_dir.is_dir():
+        return []
+    return sorted(
+        path.name
+        for path in themes_dir.iterdir()
+        if path.is_dir() and not path.name.startswith(".") and (path / "config").is_dir()
+    )
+
+
+def has_palette_file(root, theme):
+    palette_path = root / "themes" / theme / "palette.json"
+    return palette_path.exists() or palette_path.is_symlink()
+
+
 def choose_theme(themes):
     print("Themes")
     for number, name in enumerate(themes, 1):
@@ -44,6 +242,25 @@ def choose_theme(themes):
         if answer.isdecimal() and 1 <= int(answer) <= len(themes):
             return themes[int(answer) - 1]
         print("Enter a theme name or number.")
+
+
+def choose_option(heading, options, default, label):
+    print(heading)
+    lower_map = {option.lower(): option for option in options}
+    for number, name in enumerate(options, 1):
+        suffix = " (default)" if name == default else ""
+        print(f"  {number}. {name}{suffix}")
+    while True:
+        answer = input(f"Choose a {label} [{default}]: ").strip()
+        if not answer:
+            return default
+        if answer in options:
+            return answer
+        if len(lower_map) == len(options) and answer.lower() in lower_map:
+            return lower_map[answer.lower()]
+        if answer.isdecimal() and 1 <= int(answer) <= len(options):
+            return options[int(answer) - 1]
+        print(f"Enter a {label} name or number.")
 
 
 def choose_overrides(overrides):
@@ -66,31 +283,166 @@ def link_target(path):
     return Path(os.path.abspath(path.parent / path.readlink()))
 
 
+def ensure_no_symlink_under(root, path):
+    if not path.is_relative_to(root):
+        raise ValueError(f"Generated path escapes state directory: {path}")
+    current = root
+    if current.is_symlink():
+        raise ValueError(f"Refusing to write through symlinked state directory: {current}")
+    if current.exists() and not current.is_dir():
+        raise ValueError(f"Unexpected non-directory at generated state root: {current}")
+    parts = path.relative_to(root).parts
+    for index, part in enumerate(parts):
+        current = current / part
+        if current.is_symlink():
+            raise ValueError(f"Refusing to overwrite symlink in generated cache: {current}")
+        if index < len(parts) - 1 and current.exists() and not current.is_dir():
+            raise ValueError(f"Unexpected non-directory in generated cache: {current}")
+
+
+def is_valid_generated_file(dest, spec, generated_root):
+    ensure_no_symlink_under(generated_root, dest)
+    if not dest.exists():
+        return False
+    if not dest.is_file():
+        raise ValueError(f"Unexpected non-file at generated cache path: {dest}")
+    return stat.S_IMODE(dest.stat().st_mode) == spec.mode and dest.read_bytes() == spec.content
+
+
 @dataclass
 class Plan:
     directories: list[Path] = field(default_factory=list)
     backups: list[Path] = field(default_factory=list)
     removals: dict[Path, Path] = field(default_factory=dict)
     links: dict[Path, Path] = field(default_factory=dict)
+    materializations: list[Path] = field(default_factory=list)
 
     def show(self):
+        linked_sources = set(self.links.values())
+        for path in self.materializations:
+            if path not in linked_sources:
+                print(f"  Restore generated {path}")
         for path in self.backups:
             print(f"  Back up {path}")
         for path in sorted(self.removals.keys() - self.links.keys()):
             print(f"  Remove link {path}")
         for path, source in self.links.items():
             print(f"  Link {path} -> {source}")
-        if not (self.backups or self.removals or self.links):
+        if not (self.materializations or self.backups or self.removals or self.links):
             print("  No file changes needed.")
 
 
-def plan_install(wanted, previous, disabled_overrides, roots):
+def resolve_install_spec(root, theme, base, accent, selected_overrides, config, bin_dir, generated_root):
+    theme_root = (root / "themes" / theme).resolve()
+    overrides = files_under(root / "local")
+    for rel_override in selected_overrides:
+        if rel_override not in overrides:
+            raise ValueError(f"Private override no longer exists at local/{rel_override}")
+
+    configs = {}
+    generated = {}
+
+    if has_palette_file(root, theme):
+        palette_path = theme_root / "palette.json"
+        palette = load_palette(palette_path)
+        if base not in palette.bases:
+            raise ValueError(f"Unknown base flavor {base!r} for theme {theme!r}")
+        if accent not in palette.accents:
+            raise ValueError(f"Unknown accent {accent!r} for theme {theme!r}")
+        tokens = build_tokens(palette, base, accent)
+
+        template_destinations = set()
+        static_destinations = set()
+        for rel_path, source in files_under(theme_root / "config").items():
+            if rel_path.name.endswith(TEMPLATE_SUFFIX):
+                stripped_name = rel_path.name[: -len(TEMPLATE_SUFFIX)]
+                if not stripped_name or stripped_name in {".", ".."}:
+                    raise ValueError(f"Invalid template filename: {source}")
+                dest_rel = rel_path.with_name(stripped_name)
+                if dest_rel in static_destinations or dest_rel in template_destinations:
+                    raise ValueError(
+                        f"Theme config collision at {dest_rel}: both static file and template exist"
+                    )
+                try:
+                    raw_text = source.read_text(encoding="utf-8")
+                except UnicodeDecodeError as error:
+                    raise ValueError(f"Template {source} is not valid UTF-8: {error}") from error
+                rendered = render_tokens(raw_text, tokens, str(source))
+                content_bytes = rendered.encode("utf-8")
+                mode = 0o555 if (source.stat().st_mode & 0o100) else 0o444
+                digest_input = content_bytes if mode == 0o444 else f"{mode:o}\0".encode("ascii") + content_bytes
+                digest = hashlib.sha256(digest_input).hexdigest()
+                generated_path = generated_root / digest / dest_rel
+                configs[dest_rel] = generated_path
+                generated[generated_path] = GeneratedFile(content=content_bytes, mode=mode)
+                template_destinations.add(dest_rel)
+            else:
+                if rel_path in template_destinations:
+                    raise ValueError(
+                        f"Theme config collision at {rel_path}: both static file and template exist"
+                    )
+                configs[rel_path] = source
+                static_destinations.add(rel_path)
+
+        for dest_rel, raw_source in palette.upstream.items():
+            if dest_rel in configs:
+                raise ValueError(
+                    f"Theme config collision at {dest_rel}: defined in both config/ and palette.json upstream"
+                )
+            rendered_source = render_tokens(
+                raw_source, {"flavor": base}, f"upstream[{dest_rel.as_posix()!r}] in {palette_path}"
+            )
+            rel_source = validate_relative_path(
+                rendered_source, label=f"upstream source for {dest_rel.as_posix()!r} in {palette_path}"
+            )
+            source_path = theme_root / rel_source
+            resolved_source = source_path.resolve()
+            if not resolved_source.is_relative_to(theme_root):
+                raise ValueError(
+                    f"Upstream source {rel_source} escapes theme directory {theme_root}"
+                )
+            if not source_path.is_file():
+                raise ValueError(
+                    f"Missing upstream theme file {rel_source} (expected at {source_path}). "
+                    f"Run 'git submodule update --init --recursive' and try again."
+                )
+            configs[dest_rel] = source_path
+    else:
+        if base is not None or accent is not None:
+            raise ValueError(f"Theme {theme!r} does not support --base or --accent")
+        configs = files_under(theme_root / "config")
+
+    for rel_override in selected_overrides:
+        previous_source = configs.get(rel_override)
+        if previous_source in generated:
+            del generated[previous_source]
+        configs[rel_override] = overrides[rel_override]
+
+    wanted = {config / path: source for path, source in configs.items()}
+    for path, source in files_under(theme_root / "bin").items():
+        target = bin_dir / path
+        if target in wanted:
+            raise ValueError(f"Config and script destinations overlap at {target}")
+        wanted[target] = source
+
+    disabled = {config / path for path in overrides.keys() - configs.keys()}
+    return InstallSpec(wanted=wanted, generated=generated, disabled=disabled)
+
+
+def plan_install(wanted, previous, disabled_overrides, roots, generated=None, generated_root=None):
     plan = Plan()
     new_directories = set()
+
+    if generated:
+        for dest, spec in sorted(generated.items()):
+            if not is_valid_generated_file(dest, spec, generated_root):
+                plan.materializations.append(dest)
 
     for path, source in sorted(wanted.items()):
         if path in roots:
             raise ValueError(f"Cannot replace an install directory: {path}")
+        if not any(path.is_relative_to(root) and path != root for root in roots):
+            raise ValueError(f"Install path is outside install directories: {path}")
         parents = []
         for parent in path.parents:
             if parent in roots:
@@ -105,7 +457,10 @@ def plan_install(wanted, previous, disabled_overrides, roots):
             if parent.parent not in new_directories:
                 if not parent.is_symlink() and parent.is_dir():
                     continue
-                if parent.is_symlink() or parent.exists():
+                current_parent = link_target(parent)
+                if current_parent is not None and current_parent == previous.get(parent):
+                    plan.removals[parent] = parent.readlink()
+                elif parent.is_symlink() or parent.exists():
                     plan.backups.append(parent)
             new_directories.add(parent)
             plan.directories.append(parent)
@@ -137,8 +492,80 @@ def plan_install(wanted, previous, disabled_overrides, roots):
     return plan
 
 
+def safe_rmdir(path):
+    try:
+        path.rmdir()
+    except OSError:
+        pass
+
+
+def materialize_generated_file(dest, spec, generated_root, undo):
+    ensure_no_symlink_under(generated_root, dest)
+    if dest.exists() and not dest.is_file():
+        raise ValueError(f"Unexpected non-file at generated cache path: {dest}")
+    existed_before = dest.exists()
+    if existed_before and stat.S_IMODE(dest.stat().st_mode) == spec.mode and dest.read_bytes() == spec.content:
+        return
+
+    if not generated_root.exists():
+        generated_root.mkdir(parents=True)
+        undo.callback(safe_rmdir, generated_root)
+    elif not generated_root.is_dir():
+        raise ValueError(f"Unexpected non-directory at generated state root: {generated_root}")
+
+    current = generated_root
+    for part in dest.parent.relative_to(generated_root).parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError(f"Refusing to write through symlink in generated cache: {current}")
+        if not current.exists():
+            current.mkdir()
+            undo.callback(safe_rmdir, current)
+        elif not current.is_dir():
+            raise ValueError(f"Unexpected non-directory in generated cache: {current}")
+
+    with NamedTemporaryFile(mode="wb", dir=dest.parent, prefix=".tmp-", delete=False) as output:
+        draft = Path(output.name)
+        try:
+            output.write(spec.content)
+            output.flush()
+            os.fsync(output.fileno())
+            output.close()
+            os.chmod(draft, spec.mode)
+            draft.replace(dest)
+        except BaseException:
+            draft.unlink(missing_ok=True)
+            raise
+    if not existed_before:
+        undo.callback(dest.unlink, missing_ok=True)
+
+
+def prune_generated_files(previous_sources, active_sources, generated_root):
+    active = set(active_sources)
+    obsolete = {
+        source
+        for source in previous_sources
+        if source not in active and source.is_relative_to(generated_root) and source != generated_root
+    }
+    for path in sorted(obsolete):
+        try:
+            ensure_no_symlink_under(generated_root, path)
+            if not path.is_file():
+                continue
+            path.unlink()
+        except (OSError, ValueError):
+            continue
+        parent = path.parent
+        while parent != generated_root and parent.is_relative_to(generated_root):
+            try:
+                parent.rmdir()
+            except OSError:
+                break
+            parent = parent.parent
+
+
 def write_state(state_file, wanted):
-    with NamedTemporaryFile(mode="w", dir=state_file.parent, delete=False) as output:
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=state_file.parent, delete=False) as output:
         draft = Path(output.name)
         try:
             json.dump({str(path): str(source) for path, source in wanted.items()}, output, indent=2)
@@ -149,23 +576,25 @@ def write_state(state_file, wanted):
             draft.unlink(missing_ok=True)
 
 
-def apply_install(plan, wanted, state_file, roots):
+def apply_install(plan, wanted, state_file, roots, generated=None, generated_root=None):
     for root in roots:
         if any(path.is_relative_to(root) for path in plan.links):
             root.mkdir(parents=True, exist_ok=True)
 
     with ExitStack() as undo:
+        for dest in plan.materializations:
+            materialize_generated_file(dest, generated[dest], generated_root, undo)
         for path in plan.backups:
             backup = path.with_name(f"{path.name}.fuzzydots-backup-{uuid4().hex}")
             path.rename(backup)
             undo.callback(backup.rename, path)
             print(f"  Saved {path} as {backup}")
-        for path in plan.directories:
-            path.mkdir()
-            undo.callback(path.rmdir)
         for path, old_target in plan.removals.items():
             path.unlink()
             undo.callback(path.symlink_to, old_target)
+        for path in plan.directories:
+            path.mkdir()
+            undo.callback(path.rmdir)
         for path, source in plan.links.items():
             path.symlink_to(source)
             undo.callback(path.unlink)
@@ -176,33 +605,103 @@ def apply_install(plan, wanted, state_file, roots):
 def read_state(state_file):
     if not state_file.exists():
         return {}
-    data = json.loads(state_file.read_text())
+    data = json.loads(state_file.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or any(not isinstance(source, str) for source in data.values()):
         raise ValueError(f"Invalid link state in {state_file}")
     return {Path(path): Path(source) for path, source in data.items() if path == os.path.abspath(path)}
 
 
-def main():
-    themes = sorted(path.name for path in (ROOT / "themes").iterdir() if (path / "config").is_dir())
+def main(argv=None, *, root=None):
+    checkout_root = Path(root).resolve() if root is not None else ROOT
+    discovered_themes = discover_themes(checkout_root)
+    has_catppuccin_palette = (
+        LEGACY_ALIAS_TARGET in discovered_themes and has_palette_file(checkout_root, LEGACY_ALIAS_TARGET)
+    )
+    cli_themes = sorted(
+        set(discovered_themes) | ({LEGACY_ALIAS_THEME} if has_catppuccin_palette else set())
+    )
+    selectable_themes = (
+        [name for name in discovered_themes if name != LEGACY_ALIAS_THEME]
+        if has_catppuccin_palette
+        else list(discovered_themes)
+    )
+
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--theme", choices=themes, help="theme to install without the selection menu")
+    parser.add_argument("--theme", choices=cli_themes, help="theme to install without the selection menu")
+    parser.add_argument("--base", help="base flavor for palette themes (defaults to the theme default)")
+    parser.add_argument("--accent", help="accent color for palette themes (defaults to the theme default)")
     parser.add_argument("--override", action="append", metavar="PATH", help="file under local/ to apply, repeatable")
     parser.add_argument("--dry-run", action="store_true", help="print the plan without changing any files")
     parser.add_argument("--yes", action="store_true", help="apply the plan without confirmation, requires --theme")
-    args = parser.parse_args()
-    if not themes:
+    args = parser.parse_args(argv)
+
+    if not discovered_themes:
         parser.error("no themes found")
     if args.yes and not args.theme:
         parser.error("--yes requires --theme")
 
-    theme = args.theme or choose_theme(themes)
-    overrides = files_under(ROOT / "local")
+    interactive = args.theme is None
+    base = None
+    accent = None
+
+    if args.theme == LEGACY_ALIAS_THEME and has_catppuccin_palette:
+        theme = LEGACY_ALIAS_TARGET
+        palette = load_palette(checkout_root / "themes" / theme / "palette.json")
+        if LEGACY_ALIAS_THEME not in palette.bases:
+            raise ValueError(f"Legacy alias '{LEGACY_ALIAS_THEME}' is not a base in {theme}/palette.json")
+        if args.base is not None and args.base != LEGACY_ALIAS_THEME:
+            parser.error(
+                f"--theme {LEGACY_ALIAS_THEME} aliases {LEGACY_ALIAS_TARGET} ({LEGACY_ALIAS_THEME}); "
+                f"use --theme {LEGACY_ALIAS_TARGET} --base {args.base}"
+            )
+        base = LEGACY_ALIAS_THEME
+        accent = args.accent or palette.default_accent
+        if accent not in palette.accents:
+            parser.error(
+                f"invalid accent {accent!r} for {theme} (choose from: {', '.join(palette.accents)})"
+            )
+    else:
+        if args.theme is not None:
+            theme = args.theme
+        elif len(selectable_themes) > 1:
+            theme = choose_theme(selectable_themes)
+        else:
+            theme = selectable_themes[0]
+
+        if has_palette_file(checkout_root, theme):
+            palette = load_palette(checkout_root / "themes" / theme / "palette.json")
+            if args.base is not None:
+                if args.base not in palette.bases:
+                    parser.error(
+                        f"invalid base {args.base!r} for {theme} (choose from: {', '.join(palette.bases)})"
+                    )
+                base = args.base
+            elif interactive:
+                base = choose_option("Base flavors", list(palette.bases), palette.default_base, "base")
+            else:
+                base = palette.default_base
+
+            if args.accent is not None:
+                if args.accent not in palette.accents:
+                    parser.error(
+                        f"invalid accent {args.accent!r} for {theme} (choose from: {', '.join(palette.accents)})"
+                    )
+                accent = args.accent
+            elif interactive:
+                accent = choose_option("Accents", list(palette.accents), palette.default_accent, "accent")
+            else:
+                accent = palette.default_accent
+        else:
+            if args.base is not None or args.accent is not None:
+                parser.error(f"--base and --accent are only supported for palette themes, not {theme!r}")
+
+    overrides = files_under(checkout_root / "local")
     if args.override is not None:
-        selected = [Path(path) for path in args.override]
+        selected = list(dict.fromkeys(Path(path) for path in args.override))
         for path in selected:
             if path not in overrides:
                 parser.error(f"no private override at local/{path}")
-    elif not args.theme and overrides:
+    elif interactive and overrides:
         selected = choose_overrides(sorted(overrides))
     else:
         selected = []
@@ -210,22 +709,21 @@ def main():
     home = Path.home()
     config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config").resolve()
     bin_dir = (home / ".local/bin").resolve()
-    state = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "fuzzydots"
+    state = (Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "fuzzydots").resolve()
+    generated_root = state / "generated"
     roots = {config, bin_dir}
-    theme_root = ROOT / "themes" / theme
-    configs = files_under(theme_root / "config")
-    configs.update({path: overrides[path] for path in selected})
-    wanted = {config / path: source for path, source in configs.items()}
-    for path, source in files_under(theme_root / "bin").items():
-        target = bin_dir / path
-        if target in wanted:
-            raise ValueError(f"Config and script destinations overlap at {target}")
-        wanted[target] = source
-    disabled = {config / path for path in overrides.keys() - configs.keys()}
+    if any(generated_root.is_relative_to(r) or r.is_relative_to(generated_root) for r in roots):
+        raise ValueError(f"Generated state directory {generated_root} overlaps install directories")
+
+    spec = resolve_install_spec(
+        checkout_root, theme, base, accent, selected, config, bin_dir, generated_root
+    )
     state_file = state / "links.json"
     previous = read_state(state_file)
-    plan = plan_install(wanted, previous, disabled, roots)
-    print(f"Install {theme}")
+    plan = plan_install(spec.wanted, previous, spec.disabled, roots, spec.generated, generated_root)
+
+    label = f"{theme} ({base} / {accent})" if base is not None else theme
+    print(f"Install {label}")
     plan.show()
     if args.dry_run:
         return
@@ -237,14 +735,35 @@ def main():
     with (state / "install.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         current = read_state(state_file)
-        if previous != current or plan != plan_install(wanted, current, disabled, roots):
+        current_spec = resolve_install_spec(
+            checkout_root, theme, base, accent, selected, config, bin_dir, generated_root
+        )
+        current_plan = plan_install(
+            current_spec.wanted,
+            current,
+            current_spec.disabled,
+            roots,
+            current_spec.generated,
+            generated_root,
+        )
+        if previous != current or spec != current_spec or plan != current_plan:
             raise ValueError("The install plan changed. Run the installer again to review it.")
         retained = {
-            path: source for path, source in current.items()
-            if not any(path.is_relative_to(root) for root in roots)
+            path: source
+            for path, source in current.items()
+            if not any(path.is_relative_to(root_dir) for root_dir in roots)
         }
-        apply_install(plan, retained | wanted, state_file, roots)
-    print(f"Installed {theme}.")
+        final_state = retained | current_spec.wanted
+        apply_install(
+            current_plan,
+            final_state,
+            state_file,
+            roots,
+            current_spec.generated,
+            generated_root,
+        )
+        prune_generated_files(current.values(), final_state.values(), generated_root)
+    print(f"Installed {label}.")
 
 
 if __name__ == "__main__":
