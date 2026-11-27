@@ -1,0 +1,28 @@
+# Catppuccin (@{flavor}) theme drop-in for Dunst.
+# Palette:
+#   base     @{base}    surface2 @{surface2}    text     @{text}
+#   subtext1 @{subtext1}    accent   @{accent}    red      @{red}
+
+[global]
+    font = JetBrains Mono 10
+    icon_theme = "Papirus-Dark, Adwaita"
+    frame_color = "@{accent}"
+    separator_color = frame
+
+[urgency_low]
+    background = "@{base}e6"
+    foreground = "@{subtext1}"
+    frame_color = "@{surface2}"
+    highlight = "@{accent}"
+
+[urgency_normal]
+    background = "@{base}e6"
+    foreground = "@{text}"
+    frame_color = "@{accent}"
+    highlight = "@{accent}"
+
+[urgency_critical]
+    background = "@{base}f2"
+    foreground = "@{text}"
+    frame_color = "@{red}"
+    highlight = "@{red}"

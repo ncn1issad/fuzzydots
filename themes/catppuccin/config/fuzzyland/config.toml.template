@@ -1,0 +1,20 @@
+# Catppuccin (@{flavor}) theme preset and daemon settings for fuzzyland.
+
+[tooltip]
+text = "@{text}"
+subtext = "@{subtext0}"
+muted = "@{overlay1}"
+separator = "@{surface1}"
+
+[clipboard]
+watch = true
+
+[idle_inhibitor]
+inhibit_lid_close = true
+
+[screenshot]
+slurp_bg = "@{base}88"
+slurp_border = "@{accent}ff"
+slurp_selection = "@{surface0}33"
+slurp_box = "@{base}dd"
+slurp_font = "JetBrains Mono"

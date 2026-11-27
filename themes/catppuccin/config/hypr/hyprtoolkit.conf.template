@@ -1,0 +1,10 @@
+background = 0xff@{crust_hex}
+base = 0xff@{base_hex}
+text = 0xff@{text_hex}
+alternate_base = 0xff@{mantle_hex}
+bright_text = 0xff@{rosewater_hex}
+accent = 0xff@{accent_hex}
+accent_secondary = 0xff@{accent_hex}
+font_family = JetBrains Mono
+font_family_monospace = JetBrains Mono
+icon_theme = Papirus-Dark

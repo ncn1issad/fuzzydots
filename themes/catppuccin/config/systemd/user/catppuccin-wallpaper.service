@@ -1,0 +1,8 @@
+[Unit]
+Description=Choose a wallpaper with Fuzzywalls
+PartOf=graphical-session.target
+After=graphical-session.target fuzzywalls.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/fuzzywalls rotate

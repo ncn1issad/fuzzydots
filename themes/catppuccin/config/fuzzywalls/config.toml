@@ -1,0 +1,5 @@
+# Shared wallpaper library for all Catppuccin variants.
+wallpapers_dir = "~/Pictures/Wallpapers/Catppuccin Mocha"
+awww_bin = "~/.local/bin/awww"
+greeter_cache = "/var/cache/sddm-desktop-wallpaper"
+fallback = "/usr/share/sddm/themes/catppuccin-mocha-lavender/backgrounds/wall.png"
