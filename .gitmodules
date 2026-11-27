@@ -1,3 +1,9 @@
 [submodule "fuzzyland"]
 	path = fuzzyland
 	url = https://github.com/ncn1issad/fuzzyland.git
+[submodule "themes/catppuccin/vendor/btop"]
+	path = themes/catppuccin/vendor/btop
+	url = https://github.com/catppuccin/btop.git
+[submodule "themes/catppuccin/vendor/kitty"]
+	path = themes/catppuccin/vendor/kitty
+	url = https://github.com/catppuccin/kitty.git
