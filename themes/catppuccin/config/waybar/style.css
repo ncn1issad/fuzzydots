@@ -112,6 +112,8 @@ window#waybar.empty .modules-left #mpris {
 #mode,
 #mpris,
 #network,
+#custom-wifi,
+#custom-ethernet,
 #power-profiles-daemon,
 #pulseaudio,
 #pulseaudio-slider,
@@ -312,13 +314,19 @@ window#waybar.empty .modules-left #mpris {
   color: @overlay1;
 }
 
-#network {
+#network,
+#custom-wifi,
+#custom-ethernet {
   color: @teal;
 }
 #network.disconnected,
-#network.disabled {
+#network.disabled,
+#custom-wifi.disconnected {
   background-color: @surface0;
   color: @text;
+}
+#custom-wifi.disabled {
+  color: @overlay1;
 }
 
 #backlight-slider slider,

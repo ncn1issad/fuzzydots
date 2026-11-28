@@ -9,7 +9,7 @@
   "margin-right": 8,
   "modules-left": ["mpris", "hyprland/window"],
   "modules-center": ["hyprland/workspaces", "clock", "custom/idle-inhibitor", "custom/clipboard"],
-  "modules-right": ["tray", "network", "bluetooth", "backlight", "custom/external-backlight", "pulseaudio#output", "pulseaudio#input", "custom/battery", "custom/power"],
+  "modules-right": ["tray", "custom/ethernet", "custom/wifi#first", "custom/wifi#second", "bluetooth", "backlight", "custom/external-backlight", "pulseaudio#output", "pulseaudio#input", "custom/battery", "custom/power"],
   "custom/power": {
     "format": "󰐥<span font_family='JetBrains Mono'>&#8203;</span>",
     "tooltip-format": "Power menu (right-click: wlogout)",
@@ -61,15 +61,29 @@
     "on-click": "$HOME/.local/bin/fuzzyland clipboard",
     "on-click-right": "$HOME/.local/bin/fuzzyland clipboard --clear"
   },
-  "network": {
-    "format-wifi": "{icon} {signalStrength}%",
-    "format-ethernet": "󰈀<span font_family='JetBrains Mono'>&#8203;</span>",
-    "format-disconnected": "󰤮<span font_family='JetBrains Mono'>&#8203;</span>",
-    "format-icons": ["󰤯", "󰤟", "󰤢", "󰤥", "󰤨"],
-    "tooltip-format-wifi": "{essid} ({signalStrength}%) · {ipaddr}\nLeft: Network menu · Right: Toggle Wi-Fi",
-    "tooltip-format-ethernet": "{ifname} · {ipaddr}\nLeft: Network menu · Right: Toggle Wi-Fi",
-    "tooltip-format-disconnected": "Disconnected\nLeft: Network menu · Right: Toggle Wi-Fi",
-    "on-click": "$HOME/.local/bin/fuzzyland network",
+  "custom/ethernet": {
+    "format": "{}<span font_family='JetBrains Mono'>&#8203;</span>",
+    "exec": "$HOME/.local/bin/fuzzyland network --status",
+    "return-type": "json",
+    "hide-empty-text": true,
+    "interval": 3,
+    "on-click": "$HOME/.local/bin/fuzzyland network"
+  },
+  "custom/wifi#first": {
+    "format": "{}<span font_family='JetBrains Mono'>&#8203;</span>",
+    "exec": "$HOME/.local/bin/fuzzyland network --wifi-slot 1 --status",
+    "return-type": "json",
+    "interval": 3,
+    "on-click": "$HOME/.local/bin/fuzzyland network --wifi-slot 1",
+    "on-click-right": "$HOME/.local/bin/fuzzyland network --toggle-wifi"
+  },
+  "custom/wifi#second": {
+    "format": "{}<span font_family='JetBrains Mono'>&#8203;</span>",
+    "exec": "$HOME/.local/bin/fuzzyland network --wifi-slot 2 --status",
+    "return-type": "json",
+    "hide-empty-text": true,
+    "interval": 3,
+    "on-click": "$HOME/.local/bin/fuzzyland network --wifi-slot 2",
     "on-click-right": "$HOME/.local/bin/fuzzyland network --toggle-wifi"
   },
   "bluetooth": {
