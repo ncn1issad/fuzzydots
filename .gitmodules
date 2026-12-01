@@ -7,3 +7,6 @@
 [submodule "themes/catppuccin/vendor/kitty"]
 	path = themes/catppuccin/vendor/kitty
 	url = https://github.com/catppuccin/kitty.git
+[submodule "fuzzywalls"]
+	path = fuzzywalls
+	url = https://github.com/ncn1issad/fuzzywalls.git
