@@ -21,9 +21,32 @@ the packaged Hypridle user service.
 systemctl --user enable --now hypridle.service
 ```
 
+The installed `fuzzyland/config.toml` has independent `[idle.on_battery]` and
+`[idle.plugged_in]` settings. Set a flag to `false` to skip that action in
+the selected power state.
+
+| Flag | When it runs |
+| --- | --- |
+| `dim` | 2½ minutes idle |
+| `lock` | 5 minutes idle |
+| `display_off` | 5½ minutes idle |
+| `suspend` | 30 minutes idle |
+| `lid_lock` | When the lid closes |
+| `lid_suspend` | When the lid closes |
+
+The theme enables all six flags in both profiles. With
+`[idle] manage_lid = true`, the Fuzzyland daemon handles lid close from these
+settings, including when docked. Set `manage_lid = false` to use logind's lid
+policy. Hypridle still locks before system sleep.
+
+Keep custom settings in your `local/fuzzyland/config.toml` override and
+restart `fuzzyland.service` after applying it so lid close uses the new
+settings. Hypridle checks the current power source at each idle timeout.
+Restart `hypridle.service` after updating its listener configuration.
+
 Waybar toggles the idle lock held by Fuzzyland. Catppuccin sets
 `inhibit_lid_close = true` in the `[idle_inhibitor]` section, so the
-lock also pauses lid-close suspend while active. For idle-only behavior, use
+lock also pauses lid-close actions while active. For idle-only behavior, use
 an override at `local/fuzzyland/config.toml` with `inhibit_lid_close = false`
 in that section, install it, and restart `fuzzyland.service`.
 
@@ -66,6 +89,9 @@ confirm its removal. Set `wallpapers_dir` in a private
   WirePlumber.
 - The Wi-Fi and Bluetooth menus use NetworkManager and BlueZ. Install the
   NetworkManager applet if you want to use the included autostart entry.
+- Waybar shows one network indicator with zero or one Wi-Fi adapter, preferring
+  Ethernet when connected. With two or more Wi-Fi adapters, it shows two Wi-Fi
+  slots and a separate Ethernet icon when wired networking is active.
 - Fuzzyland uses UPower for battery status and the Power Profiles D-Bus
   service for power profiles. External monitor brightness requires DDC/CI
   support and access to the `/dev/i2c-*` devices.

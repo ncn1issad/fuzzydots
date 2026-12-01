@@ -63,7 +63,7 @@
   },
   "custom/ethernet": {
     "format": "{}<span font_family='JetBrains Mono'>&#8203;</span>",
-    "exec": "$HOME/.local/bin/fuzzyland network --status",
+    "exec": "$HOME/.local/bin/fuzzyland network --status --bar",
     "return-type": "json",
     "hide-empty-text": true,
     "interval": 3,
@@ -71,19 +71,19 @@
   },
   "custom/wifi#first": {
     "format": "{}<span font_family='JetBrains Mono'>&#8203;</span>",
-    "exec": "$HOME/.local/bin/fuzzyland network --wifi-slot 1 --status",
+    "exec": "$HOME/.local/bin/fuzzyland network --wifi-slot 1 --status --bar",
     "return-type": "json",
     "interval": 3,
-    "on-click": "$HOME/.local/bin/fuzzyland network --wifi-slot 1",
+    "on-click": "$HOME/.local/bin/fuzzyland network --wifi-slot 1 --bar",
     "on-click-right": "$HOME/.local/bin/fuzzyland network --toggle-wifi"
   },
   "custom/wifi#second": {
     "format": "{}<span font_family='JetBrains Mono'>&#8203;</span>",
-    "exec": "$HOME/.local/bin/fuzzyland network --wifi-slot 2 --status",
+    "exec": "$HOME/.local/bin/fuzzyland network --wifi-slot 2 --status --bar",
     "return-type": "json",
     "hide-empty-text": true,
     "interval": 3,
-    "on-click": "$HOME/.local/bin/fuzzyland network --wifi-slot 2",
+    "on-click": "$HOME/.local/bin/fuzzyland network --wifi-slot 2 --bar",
     "on-click-right": "$HOME/.local/bin/fuzzyland network --toggle-wifi"
   },
   "bluetooth": {

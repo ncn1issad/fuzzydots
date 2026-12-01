@@ -9,6 +9,25 @@ separator = "@{surface1}"
 [clipboard]
 watch = true
 
+[idle]
+manage_lid = true
+
+[idle.on_battery]
+dim = true
+lock = true
+display_off = true
+suspend = true
+lid_lock = true
+lid_suspend = true
+
+[idle.plugged_in]
+dim = true
+lock = true
+display_off = true
+suspend = true
+lid_lock = true
+lid_suspend = true
+
 [idle_inhibitor]
 inhibit_lid_close = true
 
