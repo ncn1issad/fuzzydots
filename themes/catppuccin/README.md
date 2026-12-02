@@ -3,8 +3,10 @@
 The Catppuccin theme pairs a Lua Hyprland config with a styled Waybar, Fuzzel
 launcher, Dunst notifications, Kitty terminal, and Hyprlock screen. Choose
 Latte, Frappé, Macchiato, or Mocha, then one of the fourteen official accents.
-Kitty and btop link to upstream themes for the selected base and follow its
-published colors.
+Kitty, btop, and Hyprlock load the upstream palette for the selected base.
+Fuzzel and wlogout also use the selected accent's upstream theme, including
+wlogout's icons. Fuzzydots supplies the app settings, lock screen layout and
+media controls, and logout actions.
 [Catppuccin](https://catppuccin.com/)
 
 Install it from the Fuzzydots checkout using the project quick start.

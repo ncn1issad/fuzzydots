@@ -93,8 +93,8 @@ use `--theme`, pass the overrides you want to keep on each run.
   The installer honors `$XDG_CONFIG_HOME` for config links, while some desktop
   components use paths under `~/.config/` directly.
 - The installer renders shared palette-dependent files under `$XDG_STATE_HOME`
-  or `~/.local/state/`, then links to them. Kitty and btop use the selected
-  base's upstream theme from the pinned submodules.
+  or `~/.local/state/`, then links to them. Kitty, btop, Fuzzel, Hyprlock, and
+  wlogout use theme files from pinned Catppuccin submodules.
 - Existing files and symlinks that conflict with the install are renamed
   alongside their original paths with a `.fuzzydots-backup-…` suffix. If a
   backup is a symlink, keep its original target available to use it for

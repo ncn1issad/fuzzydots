@@ -133,6 +133,15 @@
   },
   "upstream": {
     "btop/themes/catppuccin.theme": "vendor/btop/themes/catppuccin_@{flavor}.theme",
-    "kitty/current-theme.conf": "vendor/kitty/themes/@{flavor}.conf"
+    "fuzzel/catppuccin.ini": "vendor/fuzzel/themes/catppuccin-@{flavor}/@{accent_name}.ini",
+    "hypr/catppuccin-hyprlock-palette.conf": "vendor/hyprlock/themes/@{flavor}.conf",
+    "kitty/current-theme.conf": "vendor/kitty/themes/@{flavor}.conf",
+    "wlogout/catppuccin.css": "vendor/wlogout/themes/@{flavor}/@{accent_name}.css",
+    "wlogout/icons/hibernate.svg": "vendor/wlogout/icons/wlogout/@{flavor}/@{accent_name}/hibernate.svg",
+    "wlogout/icons/lock.svg": "vendor/wlogout/icons/wlogout/@{flavor}/@{accent_name}/lock.svg",
+    "wlogout/icons/logout.svg": "vendor/wlogout/icons/wlogout/@{flavor}/@{accent_name}/logout.svg",
+    "wlogout/icons/reboot.svg": "vendor/wlogout/icons/wlogout/@{flavor}/@{accent_name}/reboot.svg",
+    "wlogout/icons/shutdown.svg": "vendor/wlogout/icons/wlogout/@{flavor}/@{accent_name}/shutdown.svg",
+    "wlogout/icons/suspend.svg": "vendor/wlogout/icons/wlogout/@{flavor}/@{accent_name}/suspend.svg"
   }
 }

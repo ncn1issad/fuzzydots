@@ -1,4 +1,4 @@
-source = $HOME/.config/hypr/catppuccin-hyprlock.conf
+source = @{config_dir}/hypr/catppuccin-hyprlock.conf
 
 $font = JetBrains Mono
 

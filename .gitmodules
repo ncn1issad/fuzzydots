@@ -10,3 +10,12 @@
 [submodule "fuzzywalls"]
 	path = fuzzywalls
 	url = https://github.com/ncn1issad/fuzzywalls.git
+[submodule "themes/catppuccin/vendor/fuzzel"]
+	path = themes/catppuccin/vendor/fuzzel
+	url = https://github.com/catppuccin/fuzzel.git
+[submodule "themes/catppuccin/vendor/hyprlock"]
+	path = themes/catppuccin/vendor/hyprlock
+	url = https://github.com/catppuccin/hyprlock.git
+[submodule "themes/catppuccin/vendor/wlogout"]
+	path = themes/catppuccin/vendor/wlogout
+	url = https://github.com/catppuccin/wlogout.git

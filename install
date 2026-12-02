@@ -22,7 +22,7 @@ TEMPLATE_SUFFIX = ".template"
 SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 TOKEN_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
-RESERVED_TOKENS = frozenset({"flavor", "accent", "accent_hex", "accent_rgb"})
+RESERVED_TOKENS = frozenset({"flavor", "accent", "accent_name", "accent_hex", "accent_rgb", "config_dir"})
 LEGACY_ALIAS_THEME = "mocha"
 LEGACY_ALIAS_TARGET = "catppuccin"
 
@@ -182,12 +182,13 @@ def load_palette(palette_path):
             raise ValueError(f"Duplicate upstream destination {dest} in {palette_path}")
         if not isinstance(raw_source, str) or not raw_source:
             raise ValueError(f"Invalid upstream source for {raw_dest!r} in {palette_path}")
-        # Validate token syntax against every declared base flavor up front.
+        source_label = f"upstream[{raw_dest!r}] in {palette_path}"
         for flavor in bases:
-            rendered_source = render_tokens(
-                raw_source, {"flavor": flavor}, f"upstream[{raw_dest!r}] in {palette_path}"
-            )
-            validate_relative_path(rendered_source, label=f"upstream source for {raw_dest!r} in {palette_path}")
+            for accent in accents:
+                rendered_source = render_tokens(
+                    raw_source, {"flavor": flavor, "accent_name": accent}, source_label
+                )
+                validate_relative_path(rendered_source, label=source_label)
         upstream[dest] = raw_source
 
     return Palette(
@@ -350,6 +351,7 @@ def resolve_install_spec(root, theme, base, accent, selected_overrides, config, 
         if accent not in palette.accents:
             raise ValueError(f"Unknown accent {accent!r} for theme {theme!r}")
         tokens = build_tokens(palette, base, accent)
+        tokens["config_dir"] = str(config)
 
         template_destinations = set()
         static_destinations = set()
@@ -390,7 +392,9 @@ def resolve_install_spec(root, theme, base, accent, selected_overrides, config, 
                     f"Theme config collision at {dest_rel}: defined in both config/ and palette.json upstream"
                 )
             rendered_source = render_tokens(
-                raw_source, {"flavor": base}, f"upstream[{dest_rel.as_posix()!r}] in {palette_path}"
+                raw_source,
+                {"flavor": base, "accent_name": accent},
+                f"upstream[{dest_rel.as_posix()!r}] in {palette_path}",
             )
             rel_source = validate_relative_path(
                 rendered_source, label=f"upstream source for {dest_rel.as_posix()!r} in {palette_path}"

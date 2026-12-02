@@ -50,6 +50,7 @@ def make_palette_data():
         },
         "upstream": {
             "btop/themes/catppuccin.theme": "vendor/btop/themes/catppuccin_@{flavor}.theme",
+            "fuzzel/catppuccin.ini": "vendor/fuzzel/themes/catppuccin-@{flavor}/@{accent_name}.ini",
             "kitty/current-theme.conf": "vendor/kitty/themes/@{flavor}.conf",
         },
     }
@@ -84,7 +85,7 @@ def create_synthetic_checkout(
         write_text(cat / "config" / "waybar" / "style.css", "@import 'palette.css';\n")
         write_text(
             cat / "config" / "fuzzel" / "fuzzel.ini.template",
-            "selection=@{accent_hex}ff\nbackground=@{base_hex}ee\ntext=@{text}\n",
+            "[main]\ninclude=@{config_dir}/fuzzel/catppuccin.ini\nwidth=31\n",
         )
         write_text(cat / "bin" / "helper-script", "#!/bin/sh\necho hi\n", mode=0o755)
         if include_vendor_files:
@@ -97,6 +98,11 @@ def create_synthetic_checkout(
                     cat / "vendor" / "kitty" / "themes" / f"{flavor}.conf",
                     f"# kitty {flavor}\n",
                 )
+                for accent in ("lavender", "mauve"):
+                    write_text(
+                        cat / "vendor" / "fuzzel" / "themes" / f"catppuccin-{flavor}" / f"{accent}.ini",
+                        f"# fuzzel {flavor}/{accent}\n",
+                    )
 
     if include_mocha:
         mocha = root / "themes" / "mocha"
@@ -199,6 +205,10 @@ class InstallerTestCase(unittest.TestCase):
         # Upstream links point directly to pinned vendor files
         btop_theme = self.config_dir / "btop" / "themes" / "catppuccin.theme"
         kitty_theme = self.config_dir / "kitty" / "current-theme.conf"
+        fuzzel_theme = self.config_dir / "fuzzel" / "catppuccin.ini"
+        fuzzel_config = self.config_dir / "fuzzel" / "fuzzel.ini"
+        self.assertIn(f"include={fuzzel_theme}\n", fuzzel_config.read_text(encoding="utf-8"))
+        self.assertEqual(fuzzel_theme.read_text(encoding="utf-8"), "# fuzzel mocha/lavender\n")
         self.assertEqual(
             btop_theme.resolve(),
             (self.checkout / "themes/catppuccin/vendor/btop/themes/catppuccin_mocha.theme").resolve(),
@@ -234,6 +244,7 @@ class InstallerTestCase(unittest.TestCase):
             kitty_theme.resolve(),
             (self.checkout / "themes/catppuccin/vendor/kitty/themes/latte.conf").resolve(),
         )
+        self.assertEqual(fuzzel_theme.read_text(encoding="utf-8"), "# fuzzel latte/mauve\n")
 
         # Broken/deleted generated file is restored on re-run
         latte_generated.unlink()
