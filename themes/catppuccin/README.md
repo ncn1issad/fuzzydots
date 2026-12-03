@@ -12,6 +12,12 @@ media controls, and logout actions.
 Install it from the Fuzzydots checkout using the project quick start.
 [Fuzzydots quick start](../../README.md#quick-start)
 
+In a UWSM-managed Hyprland session, Dolphin, Easy Effects 8, and other apps
+that use KDE's color-scheme manager default to your selected Catppuccin
+base and accent. Sign out and back in once after installing this setting.
+A color scheme explicitly selected in KDE's user settings or in an app
+takes precedence.
+
 ## Optional integrations
 
 ### Lock and idle

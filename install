@@ -206,6 +206,7 @@ def build_tokens(palette, base, accent):
     tokens = {
         "flavor": base,
         "accent": accent_color,
+        "accent_name": accent,
         "accent_hex": accent_color[1:],
         "accent_rgb": hex_to_rgb_string(accent_color),
     }

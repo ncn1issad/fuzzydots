@@ -2,3 +2,9 @@ export QT_QPA_PLATFORM="wayland;xcb"
 export QT_QPA_PLATFORMTHEME=qt5ct:qt6ct
 export ELECTRON_OZONE_PLATFORM_HINT=auto
 export XCURSOR_THEME=Bibata-Modern-Classic
+
+# Give KDE apps a session default while preserving their user settings.
+fuzzydots_kde_dir="${XDG_CONFIG_HOME:-$HOME/.config}/fuzzydots/kde"
+export XDG_CONFIG_DIRS="$fuzzydots_kde_dir:${XDG_CONFIG_DIRS:-/etc/xdg}"
+export XDG_DATA_DIRS="$fuzzydots_kde_dir:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+unset fuzzydots_kde_dir
