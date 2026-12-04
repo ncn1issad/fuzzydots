@@ -1,0 +1,17 @@
+[Unit]
+Description=Waybar status bar for Fuzzydots
+Documentation=https://github.com/Alexays/Waybar/wiki/
+PartOf=wayland-session@fuzzydots.desktop.target
+Requisite=wayland-session@fuzzydots.desktop.target
+After=wayland-session@fuzzydots.desktop.target graphical-session.target fuzzydots-fuzzyland.service
+ConditionEnvironment=WAYLAND_DISPLAY
+ConditionFileIsExecutable=|/usr/bin/waybar
+ConditionFileIsExecutable=|/usr/local/bin/waybar
+
+[Service]
+Type=simple
+EnvironmentFile=-%t/uwsm/env_session.conf
+ExecStart=waybar -c "${FUZZYDOTS_CONFIG_HOME}/waybar/config.jsonc" -s "${FUZZYDOTS_CONFIG_HOME}/waybar/style.css"
+ExecReload=kill -SIGUSR2 $MAINPID
+Restart=on-failure
+RestartSec=2

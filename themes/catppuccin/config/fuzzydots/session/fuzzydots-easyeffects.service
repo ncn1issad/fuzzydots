@@ -1,0 +1,17 @@
+[Unit]
+Description=EasyEffects background audio processing service for Fuzzydots
+PartOf=wayland-session@fuzzydots.desktop.target
+Requisite=wayland-session@fuzzydots.desktop.target
+After=wayland-session@fuzzydots.desktop.target graphical-session.target pipewire.service wireplumber.service
+ConditionEnvironment=FUZZYDOTS_EASYEFFECTS=1
+ConditionEnvironment=WAYLAND_DISPLAY
+ConditionFileIsExecutable=|/usr/bin/easyeffects
+ConditionFileIsExecutable=|/usr/local/bin/easyeffects
+
+[Service]
+Type=simple
+ExecStartPre=systemctl --user start pipewire.service wireplumber.service
+ExecStart=easyeffects --service-mode --hide-window
+ExecStop=easyeffects --quit
+Restart=on-failure
+RestartSec=2

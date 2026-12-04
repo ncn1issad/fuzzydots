@@ -1,0 +1,13 @@
+[Unit]
+Description=awww wallpaper renderer daemon for Fuzzydots
+PartOf=wayland-session@fuzzydots.desktop.target
+Requisite=wayland-session@fuzzydots.desktop.target
+After=wayland-session@fuzzydots.desktop.target graphical-session.target
+ConditionEnvironment=WAYLAND_DISPLAY
+ConditionFileIsExecutable=%h/.local/bin/awww-daemon
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/awww-daemon
+Restart=on-failure
+RestartSec=1

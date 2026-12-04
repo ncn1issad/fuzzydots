@@ -1,0 +1,31 @@
+fuzzydots_config_home="${FUZZYDOTS_CONFIG_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}}"
+if [ "${IN_UWSM_ENV_PRELOADER:-}" = "true" ] && [ -n "${FUZZYDOTS_APP_CONFIG_HOME:-}" ]; then
+    export XDG_CONFIG_HOME="$FUZZYDOTS_APP_CONFIG_HOME"
+    unset FUZZYDOTS_APP_CONFIG_HOME
+fi
+
+export FUZZYDOTS_UWSM=1
+export FUZZYDOTS_CONFIG_HOME="$fuzzydots_config_home"
+export FUZZYDOTS_EASYEFFECTS=0
+export FUZZYDOTS_HYPRIDLE=0
+export FUZZYDOTS_WALLPAPERS=0
+
+export QT_QPA_PLATFORM="wayland;xcb"
+export QT_QPA_PLATFORMTHEME=qt5ct:qt6ct
+export ELECTRON_OZONE_PLATFORM_HINT=auto
+export XCURSOR_THEME=Bibata-Modern-Classic
+export XCURSOR_SIZE=24
+export HYPRCURSOR_SIZE=24
+
+if [ -d "$fuzzydots_config_home/kitty" ]; then
+    export KITTY_CONFIG_DIRECTORY="$fuzzydots_config_home/kitty"
+fi
+if [ -r "$fuzzydots_config_home/fontconfig/fuzzydots.conf" ] && [ "$fuzzydots_config_home" != "${XDG_CONFIG_HOME:-$HOME/.config}" ]; then
+    export FONTCONFIG_FILE="$fuzzydots_config_home/fontconfig/fuzzydots.conf"
+fi
+
+# Give KDE apps a session default while preserving their user settings.
+fuzzydots_kde_dir="$fuzzydots_config_home/fuzzydots/kde"
+export XDG_CONFIG_DIRS="$fuzzydots_kde_dir:${XDG_CONFIG_DIRS:-/etc/xdg}"
+export XDG_DATA_DIRS="$fuzzydots_kde_dir:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+unset fuzzydots_kde_dir fuzzydots_config_home

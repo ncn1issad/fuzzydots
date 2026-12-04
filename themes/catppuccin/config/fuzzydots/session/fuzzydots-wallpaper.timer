@@ -1,0 +1,17 @@
+[Unit]
+Description=Rotate the wallpaper every 15 minutes for Fuzzydots
+DefaultDependencies=no
+PartOf=wayland-session@fuzzydots.desktop.target
+Requisite=wayland-session@fuzzydots.desktop.target
+After=wayland-session@fuzzydots.desktop.target graphical-session.target fuzzydots-awww.service fuzzydots-fuzzywalls.service
+Conflicts=shutdown.target
+Before=shutdown.target
+ConditionEnvironment=FUZZYDOTS_WALLPAPERS=1
+ConditionEnvironment=WAYLAND_DISPLAY
+ConditionFileIsExecutable=%h/.local/bin/fuzzywalls
+
+[Timer]
+OnActiveSec=1s
+OnUnitActiveSec=15min
+AccuracySec=1s
+Unit=fuzzydots-wallpaper.service

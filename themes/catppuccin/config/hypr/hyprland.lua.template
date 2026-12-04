@@ -35,12 +35,39 @@ hl.monitor({
 ---- MY PROGRAMS ----
 ---------------------
 
+local isUwsmProfile = os.getenv("FUZZYDOTS_UWSM") == "1"
+local profileConfigDir = os.getenv("FUZZYDOTS_CONFIG_HOME")
+if not profileConfigDir or profileConfigDir == "" then
+    profileConfigDir = [=[@{config_dir}]=]
+end
+
+local hyprLuaDir = profileConfigDir .. "/hypr"
+local hyprLuaPath = hyprLuaDir .. "/?.lua;" .. hyprLuaDir .. "/?/init.lua"
+if not package.path:find(hyprLuaPath, 1, true) then
+    package.path = hyprLuaPath .. ";" .. package.path
+end
+
+local function shellQuote(value)
+    return "'" .. value:gsub("'", "'\\''") .. "'"
+end
+
+local function appCmd(command)
+    if isUwsmProfile then
+        return "uwsm app -- " .. command
+    end
+    return command
+end
+
 -- Set programs that you use
 local terminal    = "kitty"
 local fileManager = "dolphin"
-local menu = "fuzzel"
-local fuzzyland   = os.getenv("HOME") .. "/.local/bin/fuzzyland"
+local fuzzelConfig = shellQuote(profileConfigDir .. "/fuzzel/fuzzel.ini")
+local menu        = isUwsmProfile
+    and ("fuzzel --config=" .. fuzzelConfig .. ' --launch-prefix="uwsm app --"')
+    or ("fuzzel --config=" .. fuzzelConfig)
+local fuzzyland   = '"$HOME/.local/bin/fuzzyland"'
 local fuzzywalls  = '"$HOME/.local/bin/fuzzywalls"'
+local awwwDaemon  = '"$HOME/.local/bin/awww-daemon"'
 
 
 -------------------
@@ -49,25 +76,17 @@ local fuzzywalls  = '"$HOME/.local/bin/fuzzywalls"'
 
 -- See https://wiki.hypr.land/configuring/core/autostart/
 
-hl.on("hyprland.start", function ()
-    hl.exec_cmd(os.getenv("HOME") .. "/.local/bin/awww-daemon")
-end)
+if not isUwsmProfile then
+    hl.on("hyprland.start", function ()
+        hl.exec_cmd(awwwDaemon)
+    end)
+end
 
 hl.on("monitor.added", function(monitor)
     if monitor.name:match("^[%w_.-]+$") then
-        hl.exec_cmd(fuzzywalls .. " sync-output " .. monitor.name)
+        hl.exec_cmd("XDG_CONFIG_HOME=" .. shellQuote(profileConfigDir) .. " " .. fuzzywalls .. " sync-output " .. monitor.name)
     end
 end)
-
--- Autostart necessary processes (like notifications daemons, status bars, etc.)
--- Or execute your favorite apps at launch like this:
---
--- hl.on("hyprland.start", function ()
---   hl.exec_cmd(terminal)
---   hl.exec_cmd("nm-applet")
---   hl.exec_cmd("waybar & hyprpaper & firefox")
--- end)
-
 
 -------------------------------
 ---- ENVIRONMENT VARIABLES ----
@@ -75,8 +94,11 @@ end)
 
 -- See https://wiki.hypr.land/configuring/core/environment-variables/
 
-hl.env("XCURSOR_SIZE", "24")
-hl.env("HYPRCURSOR_SIZE", "24")
+-- Under the Fuzzydots UWSM profile, cursor env vars are set via UWSM env files.
+if not isUwsmProfile then
+    hl.env("XCURSOR_SIZE", "24")
+    hl.env("HYPRCURSOR_SIZE", "24")
+end
 
 
 -----------------------
@@ -291,17 +313,25 @@ hl.gesture({
 ---------------------
 
 local mainMod = "SUPER" -- Sets "Windows" key as main modifier
+local hyprlockCmd = "hyprlock --config " .. shellQuote(profileConfigDir .. "/hypr/hyprlock.conf")
+local hypridleService = isUwsmProfile and "fuzzydots-hypridle.service" or "hypridle.service"
+local lockCommand = "systemctl --user is-active --quiet " .. hypridleService
+    .. ' && loginctl lock-session "${XDG_SESSION_ID:-auto}" || pidof hyprlock || '
+    .. (isUwsmProfile and ("uwsm app -s s -- " .. hyprlockCmd) or hyprlockCmd)
+local logoutCommand = isUwsmProfile
+    and "uwsm stop"
+    or "command -v hyprshutdown >/dev/null 2>&1 && hyprshutdown || hyprctl dispatch 'hl.dsp.exit()'"
 
 -- Example binds, see https://wiki.hypr.land/configuring/core/binds/ for more
-hl.bind(mainMod .. " + Return", hl.dsp.exec_cmd(terminal))
+hl.bind(mainMod .. " + Return", hl.dsp.exec_cmd(appCmd(terminal)))
 local closeWindowBind = hl.bind(mainMod .. " + Q", hl.dsp.window.close())
 -- closeWindowBind:set_enabled(false)
-hl.bind(mainMod .. " + L", hl.dsp.exec_cmd("systemctl --user is-active --quiet hypridle.service && loginctl lock-session || pidof hyprlock || hyprlock"))
-hl.bind(mainMod .. " + M", hl.dsp.exec_cmd("command -v hyprshutdown >/dev/null 2>&1 && hyprshutdown || hyprctl dispatch 'hl.dsp.exit()'"))
-hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager))
+hl.bind(mainMod .. " + L", hl.dsp.exec_cmd(lockCommand))
+hl.bind(mainMod .. " + M", hl.dsp.exec_cmd(logoutCommand))
+hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(appCmd(fileManager)))
 hl.bind(mainMod .. " + V", hl.dsp.window.float({ action = "toggle" }))
-hl.bind(mainMod .. " + SHIFT + V", hl.dsp.exec_cmd(fuzzyland .. " clipboard"))
-hl.bind(mainMod .. " + D", hl.dsp.exec_cmd(menu))
+hl.bind(mainMod .. " + SHIFT + V", hl.dsp.exec_cmd(appCmd(fuzzyland .. " clipboard")))
+hl.bind(mainMod .. " + D", hl.dsp.exec_cmd(appCmd(menu)))
 hl.bind(mainMod .. " + P", hl.dsp.window.pseudo())
 hl.bind(mainMod .. " + J", hl.dsp.layout("togglesplit"))    -- dwindle only
 
@@ -359,8 +389,8 @@ hl.bind("XF86AudioPlay",  hl.dsp.exec_cmd(fuzzyland .. " media play-pause"), { l
 hl.bind("XF86AudioPrev",  hl.dsp.exec_cmd(fuzzyland .. " media prev"),       { locked = true })
 
 -- Screenshots (Print = region to clipboard, Super + Print = Fuzzel menu)
-hl.bind("Print",              hl.dsp.exec_cmd(fuzzyland .. " screenshot region"))
-hl.bind(mainMod .. " + Print", hl.dsp.exec_cmd(fuzzyland .. " screenshot menu"))
+hl.bind("Print",              hl.dsp.exec_cmd(appCmd(fuzzyland .. " screenshot region")))
+hl.bind(mainMod .. " + Print", hl.dsp.exec_cmd(appCmd(fuzzyland .. " screenshot menu")))
 
 
 --------------------------------

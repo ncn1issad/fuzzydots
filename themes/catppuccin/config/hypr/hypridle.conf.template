@@ -1,10 +1,10 @@
 # Hypridle configuration for Hyprland (0.57+ Lua dispatchers)
-# Managed via systemd user service: systemctl --user enable --now hypridle.service
+# Started by the Fuzzydots UWSM session when FUZZYDOTS_HYPRIDLE=1.
 # Fuzzyland's idle inhibitor pauses these listeners with a logind idle lock.
 
 general {
-    lock_cmd = pidof hyprlock || hyprlock                              # avoid starting multiple hyprlock instances
-    before_sleep_cmd = loginctl lock-session                           # lock before suspend
+    lock_cmd = pidof hyprlock || hyprlock --config "@{config_dir}/hypr/hyprlock.conf"  # avoid starting multiple hyprlock instances
+    before_sleep_cmd = loginctl lock-session auto                     # lock before suspend
     after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({action = "on"})'  # wake display without extra keypress after resume
     inhibit_sleep = 3                                                  # wait until screen is locked before sleeping
     ignore_dbus_inhibit = false                                        # respect D-Bus idle inhibitors (browsers, media)
@@ -14,25 +14,25 @@ general {
 # Use the Fuzzyland idle profile for the current power source at each timeout.
 listener {
     timeout = 150
-    on-timeout = $HOME/.local/bin/fuzzyland idle dim
-    on-resume = $HOME/.local/bin/fuzzyland backlight internal restore
+    on-timeout = XDG_CONFIG_HOME="@{config_dir}" "$HOME/.local/bin/fuzzyland" idle dim
+    on-resume = "$HOME/.local/bin/fuzzyland" backlight internal restore
 }
 
 # Lock session after 5 min
 listener {
     timeout = 300
-    on-timeout = $HOME/.local/bin/fuzzyland idle lock
+    on-timeout = XDG_CONFIG_HOME="@{config_dir}" "$HOME/.local/bin/fuzzyland" idle lock
 }
 
 # Turn off monitors (DPMS off) after 5.5 min
 listener {
     timeout = 330
-    on-timeout = $HOME/.local/bin/fuzzyland idle display-off
-    on-resume = hyprctl dispatch 'hl.dsp.dpms({action = "on"})' && $HOME/.local/bin/fuzzyland backlight internal restore
+    on-timeout = XDG_CONFIG_HOME="@{config_dir}" "$HOME/.local/bin/fuzzyland" idle display-off
+    on-resume = hyprctl dispatch 'hl.dsp.dpms({action = "on"})' && "$HOME/.local/bin/fuzzyland" backlight internal restore
 }
 
 # Suspend system after 30 min
 listener {
     timeout = 1800
-    on-timeout = $HOME/.local/bin/fuzzyland idle suspend
+    on-timeout = XDG_CONFIG_HOME="@{config_dir}" "$HOME/.local/bin/fuzzyland" idle suspend
 }

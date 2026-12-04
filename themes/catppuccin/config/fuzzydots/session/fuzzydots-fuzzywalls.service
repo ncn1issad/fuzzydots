@@ -1,0 +1,14 @@
+[Unit]
+Description=Fuzzywalls wallpaper daemon and desktop context menu for Fuzzydots
+PartOf=wayland-session@fuzzydots.desktop.target
+Requisite=wayland-session@fuzzydots.desktop.target
+After=wayland-session@fuzzydots.desktop.target graphical-session.target fuzzydots-awww.service
+ConditionEnvironment=FUZZYDOTS_WALLPAPERS=1
+ConditionEnvironment=WAYLAND_DISPLAY
+ConditionFileIsExecutable=%h/.local/bin/fuzzywalls
+
+[Service]
+Type=simple
+ExecStart=env XDG_CONFIG_HOME="${FUZZYDOTS_CONFIG_HOME}" %h/.local/bin/fuzzywalls daemon
+Restart=on-failure
+RestartSec=1s

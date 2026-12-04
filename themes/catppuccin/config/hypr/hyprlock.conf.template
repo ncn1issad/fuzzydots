@@ -8,7 +8,7 @@ general {
 
 background {
   monitor =
-  reload_cmd = $HOME/.local/bin/fuzzywalls current
+  reload_cmd = XDG_CONFIG_HOME="@{config_dir}" $HOME/.local/bin/fuzzywalls current
   reload_time = 5
   crossfade_time = 0.35
   blur_passes = 0

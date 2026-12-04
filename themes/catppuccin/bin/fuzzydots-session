@@ -1,0 +1,101 @@
+#!/bin/sh
+set -eu
+
+fail() {
+    printf 'fuzzydots-session: %s\n' "$*" >&2
+    exit 1
+}
+
+strip_trailing_slash() {
+    case $1 in
+        /) printf '%s\n' / ;;
+        *)
+            p=$1
+            while [ "${p%/}" != "$p" ] && [ "$p" != "/" ]; do
+                p=${p%/}
+            done
+            printf '%s\n' "$p"
+            ;;
+    esac
+}
+
+if [ "$#" -ne 0 ]; then
+    fail 'Set FUZZYDOTS_CONFIG_HOME (or XDG_CONFIG_HOME for a fully isolated profile), then run fuzzydots-session without arguments.'
+fi
+command -v uwsm >/dev/null || fail 'Install UWSM before starting a Fuzzydots session.'
+case ${XDG_RUNTIME_DIR:-} in
+    /*) ;;
+    *) fail 'Start from a graphical greeter or a logged-in TTY with XDG_RUNTIME_DIR set.' ;;
+esac
+
+if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+    case $XDG_CONFIG_HOME in
+        /*) ;;
+        *) fail 'XDG_CONFIG_HOME must be an absolute path.' ;;
+    esac
+    app_config_home=$(strip_trailing_slash "$XDG_CONFIG_HOME")
+else
+    app_config_home=$(strip_trailing_slash "$HOME/.config")
+fi
+
+if [ -n "${FUZZYDOTS_CONFIG_HOME:-}" ]; then
+    case $FUZZYDOTS_CONFIG_HOME in
+        /*) ;;
+        *) fail 'FUZZYDOTS_CONFIG_HOME must be an absolute path.' ;;
+    esac
+    profile_config_home=$(strip_trailing_slash "$FUZZYDOTS_CONFIG_HOME")
+else
+    profile_config_home="$app_config_home"
+fi
+
+export FUZZYDOTS_CONFIG_HOME="$profile_config_home"
+if [ "$profile_config_home" != "$app_config_home" ]; then
+    # Let UWSM preload env-fuzzydots and env-fuzzydots.d from the selected profile;
+    # env-fuzzydots restores XDG_CONFIG_HOME to FUZZYDOTS_APP_CONFIG_HOME for apps.
+    export FUZZYDOTS_APP_CONFIG_HOME="$app_config_home"
+    export XDG_CONFIG_HOME="$profile_config_home"
+else
+    unset FUZZYDOTS_APP_CONFIG_HOME
+    export XDG_CONFIG_HOME="$app_config_home"
+fi
+
+session_dir="$profile_config_home/fuzzydots/session"
+hypr_config="$profile_config_home/hypr/hyprland.lua"
+desktop="$session_dir/fuzzydots.desktop"
+for path in "$desktop" "$hypr_config" "$profile_config_home/uwsm/env-fuzzydots"; do
+    [ -r "$path" ] || fail "Missing $path. Run the Fuzzydots installer for this profile first."
+done
+
+# The user manager's unit search path is independent of the profile's config root.
+# Register the selected profile's units in the runtime search path for this login.
+exec 9>"$XDG_RUNTIME_DIR/fuzzydots-session.lock"
+flock -n 9 || fail 'A Fuzzydots session is already starting or running.'
+if [ -n "${WAYLAND_DISPLAY:-}" ] || uwsm check is-active; then
+    fail 'Sign out of the active graphical session before starting Fuzzydots.'
+fi
+
+user_units="$XDG_RUNTIME_DIR/systemd/user"
+session_dropins="$user_units/wayland-session@fuzzydots.desktop.target.d"
+nm_applet_dropins="$user_units/app-nm\x2dapplet@autostart.service.d"
+dunst_dropins="$user_units/dunst.service.d"
+mkdir -p "$session_dropins" "$nm_applet_dropins" "$dunst_dropins"
+
+link_unit() {
+    [ -r "$1" ] || fail "Missing $1. Rerun the Fuzzydots installer for this profile."
+    if [ -e "$2" ] && [ ! -L "$2" ]; then
+        fail "Cannot replace the runtime unit file $2."
+    fi
+    ln -sfnT -- "$1" "$2"
+}
+
+for unit in fuzzydots-awww.service fuzzydots-easyeffects.service \
+    fuzzydots-fuzzyland.service fuzzydots-fuzzywalls.service fuzzydots-hypridle.service \
+    fuzzydots-wallpaper.service fuzzydots-wallpaper.timer fuzzydots-waybar.service; do
+    link_unit "$session_dir/$unit" "$user_units/$unit"
+done
+link_unit "$session_dir/fuzzydots-session.conf" "$session_dropins/60-fuzzydots.conf"
+link_unit "$session_dir/nm-applet.conf" "$nm_applet_dropins/60-fuzzydots.conf"
+link_unit "$session_dir/dunst.conf" "$dunst_dropins/60-fuzzydots.conf"
+systemctl --user daemon-reload
+
+exec uwsm start -U run -e -D Hyprland:Fuzzydots -- "$desktop" -- --config "$hypr_config"

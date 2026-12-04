@@ -14,7 +14,7 @@
     "format": "󰐥<span font_family='JetBrains Mono'>&#8203;</span>",
     "tooltip-format": "Power menu (right-click: wlogout)",
     "on-click": "$HOME/.local/bin/fuzzyland power",
-    "on-click-right": "/usr/bin/wlogout"
+    "on-click-right": "if [ \"$FUZZYDOTS_UWSM\" = 1 ]; then exec uwsm app -- env XDG_CONFIG_HOME=\"$FUZZYDOTS_CONFIG_HOME\" wlogout; else exec wlogout; fi"
   },
   "tray": { "spacing": 8 },
   "hyprland/window": { "max-length": 48 },

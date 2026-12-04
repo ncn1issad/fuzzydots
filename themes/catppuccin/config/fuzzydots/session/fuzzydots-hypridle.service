@@ -1,0 +1,17 @@
+[Unit]
+Description=Hypridle daemon for Fuzzydots
+Documentation=https://wiki.hyprland.org/Hypr-Ecosystem/hypridle
+PartOf=wayland-session@fuzzydots.desktop.target
+Requisite=wayland-session@fuzzydots.desktop.target
+After=wayland-session@fuzzydots.desktop.target graphical-session.target fuzzydots-fuzzyland.service
+ConditionEnvironment=FUZZYDOTS_HYPRIDLE=1
+ConditionEnvironment=WAYLAND_DISPLAY
+ConditionFileIsExecutable=|/usr/bin/hypridle
+ConditionFileIsExecutable=|/usr/local/bin/hypridle
+
+[Service]
+Type=simple
+EnvironmentFile=-%t/uwsm/env_session.conf
+ExecStart=hypridle -c "${FUZZYDOTS_CONFIG_HOME}/hypr/hypridle.conf"
+Restart=on-failure
+RestartSec=2

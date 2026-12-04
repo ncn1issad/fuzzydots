@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Fuzzydots (UWSM)
+Comment=Start the Fuzzydots Hyprland profile
+Exec=start-hyprland
+TryExec=start-hyprland
+Type=Application

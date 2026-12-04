@@ -1,0 +1,15 @@
+[Unit]
+Description=Fuzzyland shell daemon for Fuzzydots
+PartOf=wayland-session@fuzzydots.desktop.target
+Requisite=wayland-session@fuzzydots.desktop.target
+After=wayland-session@fuzzydots.desktop.target graphical-session.target
+ConditionEnvironment=WAYLAND_DISPLAY
+ConditionFileIsExecutable=%h/.local/bin/fuzzyland
+
+[Service]
+Type=simple
+EnvironmentFile=-%t/uwsm/env_session.conf
+ExecStart=env XDG_CONFIG_HOME="${FUZZYDOTS_CONFIG_HOME}" %h/.local/bin/fuzzyland daemon
+Restart=on-failure
+RestartSec=2
+Environment=RUST_LOG=info

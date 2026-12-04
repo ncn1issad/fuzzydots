@@ -555,6 +555,180 @@ class InstallerTestCase(unittest.TestCase):
         self.assertFalse(self.config_dir.exists())
         self.assertFalse(self.state_home.exists())
 
+    def test_real_catppuccin_split_profile_launcher_and_uwsm_env(self):
+        profile_dir = self.config_dir / "fuzzydots-profile"
+        env = os.environ.copy()
+        env["HOME"] = str(self.home)
+        env["XDG_CONFIG_HOME"] = str(self.config_dir)
+        env["XDG_STATE_HOME"] = str(self.state_home)
+        env["FUZZYDOTS_CONFIG_HOME"] = str(profile_dir)
+
+        proc = subprocess.run(
+            [str(INSTALL_PATH), "--theme", "catppuccin", "--yes"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertFalse((self.config_dir / "hypr").exists())
+        self.assertFalse((self.config_dir / "waybar").exists())
+        self.assertFalse((self.config_dir / "dunst").exists())
+
+        hyprland_lua = (profile_dir / "hypr" / "hyprland.lua").read_text(encoding="utf-8")
+        self.assertIn(f"[=[{profile_dir}]=]", hyprland_lua)
+        self.assertIn("/fuzzel/fuzzel.ini", hyprland_lua)
+        self.assertIn("/hypr/hyprlock.conf", hyprland_lua)
+        self.assertIn("XDG_CONFIG_HOME=", hyprland_lua)
+
+        dunstrc = (profile_dir / "dunst" / "dunstrc").read_text(encoding="utf-8")
+        self.assertIn(f'--config="{profile_dir}/fuzzel/fuzzel.ini"', dunstrc)
+
+        hypridle_conf = (profile_dir / "hypr" / "hypridle.conf").read_text(encoding="utf-8")
+        self.assertIn(f'hyprlock --config "{profile_dir}/hypr/hyprlock.conf"', hypridle_conf)
+        self.assertIn(f'XDG_CONFIG_HOME="{profile_dir}" "$HOME/.local/bin/fuzzyland" idle dim', hypridle_conf)
+
+        hyprlock_conf = (profile_dir / "hypr" / "hyprlock.conf").read_text(encoding="utf-8")
+        self.assertIn(f'XDG_CONFIG_HOME="{profile_dir}" $HOME/.local/bin/fuzzywalls current', hyprlock_conf)
+
+        fontconfig_file = profile_dir / "fontconfig" / "fuzzydots.conf"
+        self.assertIn(f"{profile_dir}/fontconfig/conf.d", fontconfig_file.read_text(encoding="utf-8"))
+
+        # Test fuzzydots-session launcher in split mode with stubbed uwsm/systemctl
+        shim_dir = Path(self.tmp.name) / "shims"
+        runtime_dir = Path(self.tmp.name) / "runtime"
+        runtime_dir.mkdir()
+        record_file = Path(self.tmp.name) / "uwsm-record.json"
+        write_text(
+            shim_dir / "uwsm",
+            f"""#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1:3] == ["check", "is-active"]:
+    sys.exit(1)
+with open({str(record_file)!r}, "w", encoding="utf-8") as fh:
+    json.dump({{"argv": sys.argv[1:], "env": dict(os.environ)}}, fh)
+""",
+            mode=0o755,
+        )
+        write_text(shim_dir / "systemctl", "#!/bin/sh\nexit 0\n", mode=0o755)
+
+        launcher = self.home / ".local" / "bin" / "fuzzydots-session"
+        split_env = {
+            "HOME": str(self.home),
+            "PATH": f"{shim_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+            "XDG_RUNTIME_DIR": str(runtime_dir),
+            "FUZZYDOTS_CONFIG_HOME": f"{profile_dir}/",
+        }
+        launch_res = subprocess.run([str(launcher)], env=split_env, capture_output=True, text=True, check=False)
+        self.assertEqual(launch_res.returncode, 0, msg=launch_res.stderr)
+
+        recorded = json.loads(record_file.read_text(encoding="utf-8"))
+        self.assertEqual(
+            recorded["argv"],
+            [
+                "start",
+                "-U",
+                "run",
+                "-e",
+                "-D",
+                "Hyprland:Fuzzydots",
+                "--",
+                str(profile_dir / "fuzzydots/session/fuzzydots.desktop"),
+                "--",
+                "--config",
+                str(profile_dir / "hypr/hyprland.lua"),
+            ],
+        )
+        self.assertEqual(recorded["env"]["FUZZYDOTS_CONFIG_HOME"], str(profile_dir))
+        self.assertEqual(recorded["env"]["FUZZYDOTS_APP_CONFIG_HOME"], str(self.config_dir))
+        self.assertEqual(recorded["env"]["XDG_CONFIG_HOME"], str(profile_dir))
+        self.assertNotIn("XDG_DATA_HOME", recorded["env"])
+        self.assertNotIn("XDG_CACHE_HOME", recorded["env"])
+        self.assertNotIn("XDG_STATE_HOME", recorded["env"])
+        self.assertEqual(
+            (runtime_dir / "systemd/user/dunst.service.d/60-fuzzydots.conf").resolve(),
+            (profile_dir / "fuzzydots/session/dunst.conf").resolve(),
+        )
+
+        # Test UWSM prepare-env.sh if installed on this host
+        prepare_env_sh = Path("/usr/lib/uwsm/prepare-env.sh")
+        if prepare_env_sh.is_file():
+            # Put a decoy Umbriel env-hyprland in ~/.config and a Fuzzydots override in profile
+            write_text(self.config_dir / "uwsm" / "env-hyprland", "export DECOY_UMBRIEL=1\n")
+            write_text(profile_dir / "uwsm" / "env-fuzzydots.d" / "90-local", "export FUZZYDOTS_HYPRIDLE=1\n")
+
+            def run_prepare_env(login_env):
+                mark = "TESTMARK12345678"
+                aux = Path(self.tmp.name) / "aux_vars"
+                write_text(
+                    aux,
+                    f"""__SELF_NAME__=uwsm
+__WM_ID__=fuzzydots.desktop
+__WM_ID_UNIT_STRING__=fuzzydots.desktop
+__WM_BIN_ID__=start_hyprland
+__WM_DESKTOP_NAMES__=Hyprland:Fuzzydots
+__WM_FIRST_DESKTOP_NAME__=Hyprland
+__WM_DESKTOP_NAMES_EXCLUSIVE__=true
+__LOAD_PROFILE__=false
+__OIFS__=" \t\n"
+__RANDOM_MARK__={mark}
+IN_UWSM_ENV_PRELOADER=true
+""",
+                )
+                res = subprocess.run(
+                    ["/bin/sh", str(prepare_env_sh), str(aux)],
+                    env=login_env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 0, msg=res.stderr)
+                pos = res.stdout.find(mark)
+                self.assertGreaterEqual(pos, 0, msg=res.stdout)
+                parsed = {}
+                for item in res.stdout[pos + len(mark) :].rstrip("\0").split("\0"):
+                    if "=" in item:
+                        k, v = item.split("=", 1)
+                        parsed[k] = v
+                return parsed
+
+            post_split = run_prepare_env(recorded["env"])
+            self.assertEqual(post_split["XDG_CONFIG_HOME"], str(self.config_dir))
+            self.assertEqual(post_split["XDG_DATA_HOME"], str(self.home / ".local/share"))
+            self.assertEqual(post_split["XDG_CACHE_HOME"], str(self.home / ".cache"))
+            self.assertEqual(post_split["XDG_STATE_HOME"], str(self.home / ".local/state"))
+            self.assertNotIn("FUZZYDOTS_APP_CONFIG_HOME", post_split)
+            self.assertEqual(post_split["FUZZYDOTS_CONFIG_HOME"], str(profile_dir))
+            self.assertEqual(post_split["FUZZYDOTS_UWSM"], "1")
+            self.assertEqual(post_split["FUZZYDOTS_HYPRIDLE"], "1")
+            self.assertNotIn("DECOY_UMBRIEL", post_split)
+            self.assertEqual(post_split["KITTY_CONFIG_DIRECTORY"], str(profile_dir / "kitty"))
+            self.assertEqual(post_split["FONTCONFIG_FILE"], str(fontconfig_file))
+            self.assertTrue(post_split["XDG_CONFIG_DIRS"].startswith(f"{profile_dir / 'fuzzydots/kde'}:"))
+            self.assertTrue(post_split["XDG_DATA_DIRS"].startswith(f"{profile_dir / 'fuzzydots/kde'}:"))
+
+            # Verify fully isolated XDG experiment still stays isolated when FUZZYDOTS_CONFIG_HOME is unset
+            iso_env = {
+                "HOME": str(self.home),
+                "PATH": f"{shim_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                "XDG_RUNTIME_DIR": str(runtime_dir),
+                "XDG_CONFIG_HOME": str(profile_dir),
+                "XDG_DATA_HOME": str(self.home / ".local/share/exp"),
+                "XDG_CACHE_HOME": str(self.home / ".cache/exp"),
+                "XDG_STATE_HOME": str(self.home / ".local/state/exp"),
+            }
+            iso_res = subprocess.run([str(launcher)], env=iso_env, capture_output=True, text=True, check=False)
+            self.assertEqual(iso_res.returncode, 0, msg=iso_res.stderr)
+            iso_recorded = json.loads(record_file.read_text(encoding="utf-8"))
+            self.assertNotIn("FUZZYDOTS_APP_CONFIG_HOME", iso_recorded["env"])
+            post_iso = run_prepare_env(iso_recorded["env"])
+            self.assertEqual(post_iso["XDG_CONFIG_HOME"], str(profile_dir))
+            self.assertEqual(post_iso["XDG_DATA_HOME"], str(self.home / ".local/share/exp"))
+            self.assertEqual(post_iso["XDG_CACHE_HOME"], str(self.home / ".cache/exp"))
+            self.assertEqual(post_iso["XDG_STATE_HOME"], str(self.home / ".local/state/exp"))
+            self.assertEqual(post_iso["FUZZYDOTS_CONFIG_HOME"], str(profile_dir))
+            self.assertNotIn("FONTCONFIG_FILE", post_iso)
+
 
 if __name__ == "__main__":
     unittest.main()
