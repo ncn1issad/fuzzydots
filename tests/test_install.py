@@ -137,6 +137,7 @@ class InstallerTestCase(unittest.TestCase):
             "HOME": str(self.home),
             "XDG_CONFIG_HOME": str(self.config_dir),
             "XDG_STATE_HOME": str(self.state_home),
+            "FUZZYDOTS_CONFIG_HOME": "",
         }
         if env_extra:
             env.update(env_extra)
@@ -520,9 +521,26 @@ class InstallerTestCase(unittest.TestCase):
         self.assertTrue(profile2_gen.is_file())
         self.assertTrue(profile1_gen.is_file(), "retained profile generated file must not be pruned")
 
+    def test_fuzzydots_config_home_takes_precedence_over_xdg_config_home(self):
+        create_synthetic_checkout(self.checkout)
+        profile_dir = self.config_dir / "fuzzydots-profile"
+
+        out, _ = self.run_main(
+            ["--theme", "catppuccin", "--yes"],
+            env_extra={"FUZZYDOTS_CONFIG_HOME": str(profile_dir)},
+        )
+        self.assertIn("Installed catppuccin (mocha / lavender).", out)
+        # Regular XDG_CONFIG_HOME must remain free of installed desktop files.
+        self.assertFalse((self.config_dir / "waybar").exists())
+        self.assertFalse((self.config_dir / "fuzzel").exists())
+        fuzzel_cfg = profile_dir / "fuzzel" / "fuzzel.ini"
+        self.assertTrue(fuzzel_cfg.is_symlink())
+        self.assertIn(f"include={profile_dir / 'fuzzel' / 'catppuccin.ini'}\n", fuzzel_cfg.read_text(encoding="utf-8"))
+
     def test_subprocess_cli_execution_with_fake_home(self):
         # Verify the real executable script runs cleanly against the real checkout on a fake HOME
         env = os.environ.copy()
+        env.pop("FUZZYDOTS_CONFIG_HOME", None)
         env["HOME"] = str(self.home)
         env["XDG_CONFIG_HOME"] = str(self.config_dir)
         env["XDG_STATE_HOME"] = str(self.state_home)

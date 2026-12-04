@@ -712,7 +712,11 @@ def main(argv=None, *, root=None):
         selected = []
 
     home = Path.home()
-    config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config").resolve()
+    config = Path(
+        os.environ.get("FUZZYDOTS_CONFIG_HOME")
+        or os.environ.get("XDG_CONFIG_HOME")
+        or home / ".config"
+    ).resolve()
     bin_dir = (home / ".local/bin").resolve()
     state = (Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "fuzzydots").resolve()
     generated_root = state / "generated"
