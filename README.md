@@ -14,11 +14,11 @@ build the revision paired with these configs. [Fuzzyland](https://github.com/ncn
 ## Quick start
 
 Start with a Linux desktop running Hyprland 0.57 or newer with Lua config support.
-Install Git, Python 3.10 or newer, Waybar, Fuzzel, Dunst, and Kitty. The
-default file-manager shortcut opens Dolphin. JetBrains Mono and a Nerd Font
+Install Git, Python 3.10 or newer, UWSM, Waybar, Fuzzel, Dunst with its
+`dunst.service` user unit, and Kitty. The default file-manager shortcut
+opens Dolphin. JetBrains Mono and a Nerd Font
 such as JetBrainsMono Nerd Font supply the theme's typography and bar icons.
-The commands below use a systemd user session and the default `~/.config`
-path expected by the theme.
+The session launcher uses the systemd user manager available in a normal login.
 
 ### 1. Clone and preview
 
@@ -48,34 +48,78 @@ See the upstream guide for runtime tools and integrations.
 
 ### 3. Install and activate
 
+If you previously enabled desktop services for Fuzzydots, follow the
+[migration steps](themes/catppuccin/README.md#migrate-an-existing-install).
 Run `./install` from the Fuzzydots root. Choose a base, then an accent and
 any private overrides. Review the changes and confirm before applying them.
+To keep an existing desktop setup alongside Fuzzydots, use a
+[separate profile](#use-another-profile).
 
 ```sh
 ./install
 ```
 
-From a terminal in your graphical session, reload the user units, enable
-Fuzzyland, and reload Hyprland.
+Sign out of your graphical session, log in on a TTY, and start Fuzzydots.
 
 ```sh
-systemctl --user daemon-reload
-systemctl --user enable --now fuzzyland.service
-hyprctl reload
+exec "$HOME/.local/bin/fuzzydots-session"
 ```
 
-Restart Waybar and Dunst if they're already running. If your session
-doesn't start them, add them to your session startup.
+UWSM loads `uwsm/env-fuzzydots` and starts Hyprland. The Fuzzydots session
+target starts Waybar, Dunst, and Fuzzyland when installed and stops them at
+logout. `Super + M` ends the session. A display manager that supports custom
+sessions can use the installed `fuzzydots-session` launcher as its command.
 For lock and idle handling, clipboard history, screenshots, and wallpaper
 rotation, follow the [Catppuccin setup guide](themes/catppuccin/README.md#optional-integrations).
+
+## Use another profile
+
+Set `FUZZYDOTS_CONFIG_HOME` to keep Fuzzydots' desktop configs, theme, and UWSM
+services separate from `~/.config` while desktop apps keep using your regular
+XDG config, data, cache, and state directories (including browser profiles and
+app data).
+
+```sh
+export FUZZYDOTS_CONFIG_HOME="$HOME/.config/fuzzydots-profile"
+./install --theme catppuccin --base mocha --accent lavender
+```
+
+After signing out, export `FUZZYDOTS_CONFIG_HOME` in the TTY (or in a custom
+session wrapper) and run `exec "$HOME/.local/bin/fuzzydots-session"`. Omit
+`FUZZYDOTS_CONFIG_HOME` to return to the default profile. Inside an active
+Fuzzydots session, `./install` also honors `FUZZYDOTS_CONFIG_HOME` so updates
+target the active Fuzzydots profile instead of `~/.config`.
+
+When switching an existing isolated profile to `FUZZYDOTS_CONFIG_HOME`, keep
+its previous `XDG_STATE_HOME` when running the installer so it can update the
+links it already owns. The session itself can use your regular app state.
+
+If you want a fully isolated experiment with separate configuration, clipboard
+history, app data, and state while sharing the installed executables, leave
+`FUZZYDOTS_CONFIG_HOME` unset and set the same XDG paths when installing and
+starting the profile:
+
+```sh
+export XDG_CONFIG_HOME="$HOME/.config/fuzzydots-experiment"
+export XDG_CACHE_HOME="$HOME/.cache/fuzzydots-experiment"
+export XDG_DATA_HOME="$HOME/.local/share/fuzzydots-experiment"
+export XDG_STATE_HOME="$HOME/.local/state/fuzzydots-experiment"
+./install --theme catppuccin --base latte --accent mauve
+```
+
+After signing out, export those paths in the TTY and run
+`exec "$HOME/.local/bin/fuzzydots-session"`. Keep `XDG_RUNTIME_DIR` at its
+login-provided value. The systemd user manager, D-Bus, and runtime sockets are
+shared per Linux account, so switch profiles by logging out between sessions.
+Separate Linux accounts provide isolation for concurrent sessions.
 
 ## Customize your setup
 
 Put machine-specific config files under `local/` using paths relative to
-`~/.config/`. Git ignores this directory, so you can keep it in a separate
-private checkout or use it as a regular directory. Start with the example
+the selected config root. Git ignores this directory, so you can keep it in
+a separate private checkout or use it as a regular directory. Start with the example
 below to set monitor layouts, scaling, or input options. Hyprland loads
-the installed `~/.config/hypr/local.lua` after the shared config.
+the profile's `hypr/local.lua` after the shared config.
 
 ```sh
 mkdir -p local/hypr
@@ -89,9 +133,11 @@ use `--theme`, pass the overrides you want to keep on each run.
 
 ## What the installer changes
 
-- Config files link into `~/.config/` and scripts link into `~/.local/bin/`.
-  The installer honors `$XDG_CONFIG_HOME` for config links, while some desktop
-  components use paths under `~/.config/` directly.
+- Config files link into `$FUZZYDOTS_CONFIG_HOME` (falling back to
+  `$XDG_CONFIG_HOME`, default `~/.config`) and scripts link into `~/.local/bin/`.
+- The session launcher registers the selected profile's units in the systemd
+  user runtime directory. UWSM activates them through the Fuzzydots session
+  target.
 - The installer renders shared palette-dependent files under `$XDG_STATE_HOME`
   or `~/.local/state/`, then links to them. Kitty, btop, Fuzzel, Hyprlock, and
   wlogout use theme files from pinned Catppuccin submodules.
@@ -103,9 +149,8 @@ use `--theme`, pass the overrides you want to keep on each run.
   update or change your selection. Use `--dry-run` to see the plan first.
 
 If you're migrating from `hypr-mocha-dots`, save your machine-specific
-settings under `local/` before installing and check that your enabled user
-units resolve to the new files before retiring the old checkout.
-[Migration notes](themes/catppuccin/README.md#migrate-from-hypr-mocha-dots)
+settings under `local/` before installing.
+[Migration notes](themes/catppuccin/README.md#migrate-an-existing-install)
 
 ## Update
 
@@ -118,5 +163,6 @@ git submodule update --init --recursive
 
 Rerun the installer with your chosen overrides to pick up any added or
 removed config files. If the pinned Fuzzyland revision changed, rebuild it
-using the steps above and run `systemctl --user restart fuzzyland.service`.
-Reload the user units if an update changes a service or timer.
+using the steps above. Start a new Fuzzydots session to pick up changes to
+its environment, services, and timers. To reload just the Fuzzyland daemon
+from an active Fuzzydots session, run `systemctl --user restart fuzzydots-fuzzyland.service`.
