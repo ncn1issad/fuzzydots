@@ -155,6 +155,7 @@
   "custom/battery": {
     "exec": "$HOME/.local/bin/fuzzyland battery status",
     "return-type": "json",
+    "restart-interval": 2,
     "on-click": "$HOME/.local/bin/fuzzyland battery menu"
   }
 }
